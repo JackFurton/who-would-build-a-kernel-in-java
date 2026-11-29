@@ -6,6 +6,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -180,25 +181,7 @@ public class BusyboxTest {
         Path tarball = OUT.resolve(TARBALL);
         if (!Files.exists(tarball) || !sha256(tarball).equals(SHA256)) {
             System.out.println("busybox-test: downloading " + TARBALL);
-            HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build();
-            HttpRequest request = HttpRequest.newBuilder(URI.create("https://busybox.net/downloads/" + TARBALL)).build();
-            HttpResponse<Path> got = null;
-            // busybox.net refuses connections now and then.
-            for (int attempt = 1; got == null; attempt++) {
-                try {
-                    got = http.send(request, HttpResponse.BodyHandlers.ofFile(tarball));
-                } catch (IOException e) {
-                    if (attempt == 4) {
-                        throw e;
-                    }
-                    System.out.println("busybox-test: " + e + ", trying again in " + 20 * attempt + " s");
-                    Thread.sleep(20_000L * attempt);
-                }
-            }
-            if (got.statusCode() != 200 || !sha256(tarball).equals(SHA256)) {
-                Files.deleteIfExists(tarball);
-                throw new IllegalStateException(TARBALL + ": HTTP " + got.statusCode() + " or the wrong sha256");
-            }
+            download(tarball);
         }
         System.out.println("busybox-test: building busybox " + VERSION + " (a few minutes the first time)");
         // Under Docker on an arm64 Mac, x86 gcc runs in qemu-user and now and then segfaults on a
@@ -217,6 +200,30 @@ public class BusyboxTest {
         }
         Files.writeString(stamp, recipe);
         return binary;
+    }
+
+    /** busybox.net goes unreachable from CI for stretches, and Debian keeps the identical tarball. */
+    static final List<String> MIRRORS = List.of("https://busybox.net/downloads/" + TARBALL,
+            "https://deb.debian.org/debian/pool/main/b/busybox/busybox_" + VERSION + ".orig.tar.bz2");
+
+    static void download(Path tarball) throws Exception {
+        HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(30)).build();
+        List<String> failures = new ArrayList<>();
+        for (String url : MIRRORS) {
+            try {
+                HttpResponse<Path> got = http.send(HttpRequest.newBuilder(URI.create(url)).build(),
+                        HttpResponse.BodyHandlers.ofFile(tarball));
+                if (got.statusCode() == 200 && sha256(tarball).equals(SHA256)) {
+                    return;
+                }
+                failures.add(url + ": HTTP " + got.statusCode() + (got.statusCode() == 200 ? ", the wrong sha256" : ""));
+            } catch (IOException e) {
+                failures.add(url + ": " + e);
+            }
+            Files.deleteIfExists(tarball);
+        }
+        throw new IllegalStateException("couldn't download " + TARBALL + "\n" + String.join("\n", failures));
     }
 
     static String sha256(Path file) throws Exception {
