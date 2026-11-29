@@ -1,3 +1,4 @@
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -180,8 +181,20 @@ public class BusyboxTest {
         if (!Files.exists(tarball) || !sha256(tarball).equals(SHA256)) {
             System.out.println("busybox-test: downloading " + TARBALL);
             HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build();
-            HttpResponse<Path> got = http.send(HttpRequest.newBuilder(URI.create("https://busybox.net/downloads/" + TARBALL)).build(),
-                    HttpResponse.BodyHandlers.ofFile(tarball));
+            HttpRequest request = HttpRequest.newBuilder(URI.create("https://busybox.net/downloads/" + TARBALL)).build();
+            HttpResponse<Path> got = null;
+            // busybox.net refuses connections now and then.
+            for (int attempt = 1; got == null; attempt++) {
+                try {
+                    got = http.send(request, HttpResponse.BodyHandlers.ofFile(tarball));
+                } catch (IOException e) {
+                    if (attempt == 4) {
+                        throw e;
+                    }
+                    System.out.println("busybox-test: " + e + ", trying again in " + 20 * attempt + " s");
+                    Thread.sleep(20_000L * attempt);
+                }
+            }
             if (got.statusCode() != 200 || !sha256(tarball).equals(SHA256)) {
                 Files.deleteIfExists(tarball);
                 throw new IllegalStateException(TARBALL + ": HTTP " + got.statusCode() + " or the wrong sha256");

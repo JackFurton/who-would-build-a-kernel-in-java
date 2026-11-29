@@ -99,6 +99,18 @@ jobs:
       - name: C programs in ring 3 (musl, Linux vs Duke)
         run: make c-test
 
+      # busybox.net goes down now and then. A recipe that doesn't match the binary rebuilds it,
+      # so an older cache is still safe and saves the download.
+      - name: Cache busybox
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/busybox/busybox-*.tar.bz2
+            build/busybox/busybox
+            build/busybox/built-from
+          key: busybox-${{ hashFiles('tools/BusyboxTest.java', 'tools/CTests.java') }}
+          restore-keys: busybox-
+
       - name: Busybox in ring 3 (built from source, Linux vs Duke)
         run: make busybox-test
 
