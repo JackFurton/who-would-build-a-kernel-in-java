@@ -89,7 +89,7 @@ final class FileTest {
         assertEquals("from", t.buffer(200, 4), "read after seeking");
         assertEquals(17, t.result(end), "SEEK_END");
         assertEquals(0, t.result(stat), "fstat");
-        assertEquals(0100644, (int) t.peek(STAT + 24, 4), "st_mode: a regular file");
+        assertEquals(0100755, (int) t.peek(STAT + 24, 4), "st_mode: a regular file");
         assertEquals(17, t.peek(STAT + 48, 8), "st_size");
         assertEquals(4, t.result(dir), "a directory opens");
         assertEquals(-SystemCalls.EISDIR, t.result(readDir), "but doesn't read");

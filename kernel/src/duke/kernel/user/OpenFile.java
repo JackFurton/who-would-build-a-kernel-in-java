@@ -14,8 +14,8 @@ abstract class OpenFile {
     static final int SEEK_CUR = 1;
     static final int SEEK_END = 2;
 
-    // st_mode's file types, with the permission bits Linux's vfat shows by default.
-    static final int MODE_REGULAR = 0100644;
+    // st_mode's file types, with the bits Linux's vfat shows by default: 0777 less a umask of 022.
+    static final int MODE_REGULAR = 0100755;
     static final int MODE_DIRECTORY = 0040755;
     static final int MODE_CHARACTER = 0020620;
     static final int MODE_FIFO = 0010600;
