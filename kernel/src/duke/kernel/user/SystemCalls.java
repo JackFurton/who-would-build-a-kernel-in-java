@@ -56,7 +56,20 @@ public final class SystemCalls {
     public static final int WAIT4 = 61;
     public static final int UNAME = 63;
     public static final int GETCWD = 79;
+    public static final int ACCESS = 21;
+    public static final int FACCESSAT = 269;
+    public static final int FACCESSAT2 = 439;
+    public static final int AT_EACCESS = 0x200;
     public static final int CHDIR = 80;
+    public static final int RENAME = 82;
+    public static final int MKDIR = 83;
+    public static final int RMDIR = 84;
+    public static final int UNLINK = 87;
+    public static final int MKDIRAT = 258;
+    public static final int UNLINKAT = 263;
+    public static final int RENAMEAT = 264;
+    public static final int RENAMEAT2 = 316;
+    public static final int AT_REMOVEDIR = 0x200;
     public static final int FCHDIR = 81;
     public static final int GETPPID = 110;
     public static final int ARCH_PRCTL = 158;
@@ -81,6 +94,7 @@ public final class SystemCalls {
     public static final int EACCES = 13;
     public static final int EFAULT = 14;
     public static final int ENOTDIR = 20;
+    public static final int EBUSY = 16;
     public static final int EEXIST = 17;
     public static final int EISDIR = 21;
     public static final int EFBIG = 27;
@@ -94,6 +108,7 @@ public final class SystemCalls {
     public static final int EPIPE = 32;
     public static final int ERANGE = 34;
     public static final int ENOSYS = 38;
+    public static final int ENOTEMPTY = 39;
     public static final int ETIMEDOUT = 110;
 
     public static final int PROT_READ = 1;
@@ -240,6 +255,22 @@ public final class SystemCalls {
             result = uname(a0);
         } else if (number == GETCWD) {
             result = getcwd(a0, a1);
+        } else if (number == ACCESS) {
+            result = access(AT_FDCWD, a0, a1, 0);
+        } else if (number == FACCESSAT || number == FACCESSAT2) {
+            result = access((int) a0, a1, a2, number == FACCESSAT2 ? Frame.register(frame, Frame.R10) : 0);
+        } else if (number == UNLINK || number == RMDIR) {
+            result = changeTree(AT_FDCWD, a0, AT_FDCWD, 0, number == RMDIR ? AT_REMOVEDIR : 0, false);
+        } else if (number == UNLINKAT) {
+            result = (a2 & ~(long) AT_REMOVEDIR) != 0 ? -EINVAL : changeTree((int) a0, a1, AT_FDCWD, 0, (int) a2, false);
+        } else if (number == MKDIR || number == MKDIRAT) {
+            result = number == MKDIR ? changeTree(AT_FDCWD, a0, AT_FDCWD, 0, 0, true)
+                    : changeTree((int) a0, a1, AT_FDCWD, 0, 0, true);
+        } else if (number == RENAME) {
+            result = changeTree(AT_FDCWD, a0, AT_FDCWD, a1, 0, false);
+        } else if (number == RENAMEAT || number == RENAMEAT2) {
+            long flags = number == RENAMEAT2 ? Frame.register(frame, Frame.R8) : 0;
+            result = flags != 0 ? -EINVAL : changeTree((int) a0, a1, (int) a2, Frame.register(frame, Frame.R10), 0, false);
         } else if (number == CHDIR) {
             result = chdir(a0);
         } else if (number == FCHDIR) {
@@ -714,6 +745,70 @@ public final class SystemCalls {
         return slash <= 0 ? "/" : path.substring(0, slash);
     }
 
+    /**
+     * unlink, rmdir, mkdir and rename, and their *at forms: {@code to} is rename's new path, or 0
+     * for the others. A file deleted while it's open is written back if it was changed, unlike on
+     * Linux, which keeps it as a file with no name until it's closed.
+     */
+    private static long changeTree(int fromDirectory, long fromAddress, int toDirectory, long toAddress, int flags,
+            boolean make) {
+        String from = userString(fromAddress);
+        String to = toAddress == 0 ? null : userString(toAddress);
+        if (from == null || toAddress != 0 && to == null) {
+            return -EFAULT;
+        }
+        if (from.isEmpty() || to != null && to.isEmpty()) {
+            return -ENOENT;
+        }
+        if (from.length() >= PATH_MAX || to != null && to.length() >= PATH_MAX) {
+            return -ENAMETOOLONG;
+        }
+        String fromPath = resolve(fromDirectory, from);
+        if (fromPath == null) {
+            return notDirectory(fromDirectory);
+        }
+        String toPath = to == null ? null : resolve(toDirectory, to);
+        if (to != null && toPath == null) {
+            return notDirectory(toDirectory);
+        }
+        Fat fs = Fat.mounted();
+        if (fs == null) {
+            return -ENOENT;
+        }
+        if (fs.disk().readOnly()) {
+            return -EROFS;
+        }
+        // mkdir -p starts at the root and carries on past EEXIST.
+        if (withoutSlash(fromPath).equals("/") || toPath != null && withoutSlash(toPath).equals("/")) {
+            return make ? -EEXIST : -EBUSY;
+        }
+        try {
+            if (make) {
+                fs.mkdir(fromPath);
+            } else if (toPath != null) {
+                fs.rename(fromPath, toPath);
+            } else {
+                fs.remove(fromPath, (flags & AT_REMOVEDIR) != 0);
+            }
+        } catch (Fat.Refused e) {
+            return switch (e.why) {
+                case Fat.Refused.MISSING -> -ENOENT;
+                case Fat.Refused.EXISTS -> -EEXIST;
+                case Fat.Refused.NOT_EMPTY -> -ENOTEMPTY;
+                case Fat.Refused.IS_DIRECTORY -> -EISDIR;
+                case Fat.Refused.NOT_DIRECTORY -> -ENOTDIR;
+                default -> -EINVAL;
+            };
+        } catch (Fat.NoSpace e) {
+            return -ENOSPC;
+        } catch (IllegalArgumentException e) {
+            return -ENOENT;
+        } catch (IllegalStateException e) {
+            return -EIO;
+        }
+        return 0;
+    }
+
     /** Writes an empty file at {@code path}: 0, or the error Linux would give. */
     private static long create(Fat fs, String path) {
         if (fs.disk().readOnly()) {
@@ -835,6 +930,68 @@ public final class SystemCalls {
         }
         return putStat(buffer, entry.directory ? OpenFile.MODE_DIRECTORY : OpenFile.MODE_REGULAR,
                 entry.directory ? 0 : entry.size, fs.inode(entry));
+    }
+
+    /**
+     * Whether the path is there and the mode bits stat shows allow {@code mode}. Every process runs
+     * as root, which Linux lets read and write anything, and execute what has an x bit. Writing
+     * needs a disk that takes writes.
+     */
+    private static long access(int directory, long pathAddress, long mode, long flags) {
+        if ((mode & ~7L) != 0 || (flags & ~(long) (AT_EACCESS | AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) != 0) {
+            return -EINVAL;
+        }
+        String path = userString(pathAddress);
+        if (path == null) {
+            return -EFAULT;
+        }
+        if (path.isEmpty()) {
+            return -ENOENT;
+        }
+        if (path.length() >= PATH_MAX) {
+            return -ENAMETOOLONG;
+        }
+        path = resolve(directory, path);
+        if (path == null) {
+            return notDirectory(directory);
+        }
+        Fat fs = Fat.mounted();
+        if (fs == null) {
+            return -ENOENT;
+        }
+        Fat.Entry entry;
+        try {
+            entry = fs.lookup(path);
+        } catch (IllegalArgumentException e) {
+            return missing(fs, path);
+        } catch (IllegalStateException e) {
+            return -EIO;
+        }
+        if (path.endsWith("/") && !entry.directory) {
+            return -ENOTDIR;
+        }
+        if ((mode & 2) != 0 && fs.disk().readOnly()) {
+            return -EROFS;
+        }
+        int bits = entry.directory ? OpenFile.MODE_DIRECTORY : OpenFile.MODE_REGULAR;
+        if ((mode & 1) != 0 && (bits & 0111) == 0) {
+            return -EACCES;
+        }
+        return 0;
+    }
+
+    /** Why {@code path} didn't resolve: ENOTDIR if a file stands where a directory should, else ENOENT. */
+    private static long missing(Fat fs, String path) {
+        for (int slash = path.indexOf('/', 1); slash > 0; slash = path.indexOf('/', slash + 1)) {
+            try {
+                if (!fs.lookup(path.substring(0, slash)).directory) {
+                    return -ENOTDIR;
+                }
+            } catch (IllegalArgumentException e) {
+                return -ENOENT;
+            }
+        }
+        return -ENOENT;
     }
 
     /** A struct stat, to user memory already checked writable. Times are all 0: FAT's aren't read yet. */

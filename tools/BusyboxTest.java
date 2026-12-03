@@ -97,6 +97,15 @@ public class BusyboxTest {
             List.of("sh", "-c", "seq 2000 > /seq.txt; tail -n 2 /seq.txt; wc -c /seq.txt"),
             List.of("sh", "-c", "echo x > /docs/nope/y.txt"),
             List.of("sh", "-c", "echo x > /hello.txt/y"),
+            List.of("sh", "-c", "echo gone > /rm.txt; rm /rm.txt; ls /rm.txt"),
+            List.of("sh", "-c", "mkdir -p /made/a/b && echo deep > /made/a/b/f.txt && cat /made/a/b/f.txt && ls -1R /made"),
+            List.of("sh", "-c", "mkdir /rmd && rmdir /rmd && ls -d /rmd"),
+            List.of("sh", "-c", "mkdir /full && echo x > /full/x && rmdir /full"),
+            List.of("sh", "-c", "mkdir /hello.txt"),
+            List.of("sh", "-c", "rm /docs"),
+            List.of("sh", "-c", "echo moved > /mv1.txt && mv /mv1.txt /mv2.txt && cat /mv2.txt && ls /mv1.txt"),
+            List.of("sh", "-c", "mkdir -p /mvd/in && echo in > /mvd/in/f && mv /mvd/in /mvd-out && cat /mvd-out/f && ls -1 /mvd"),
+            List.of("sh", "-c", "mkdir -p /rmr/a/b && echo x > /rmr/a/b/f && rm -r /rmr && ls /rmr"),
             // httpd goes into the background, and wget reaches it over loopback.
             List.of("sh", "-c", "/bin/busybox httpd -p 8081 -h /docs && /bin/busybox wget -qO- http://127.0.0.1:8081/deeper/NOTES.TXT"));
 

@@ -156,6 +156,65 @@ final class FatWriteTest {
         assertTrue(throwsIllegalArgument(() -> fat.write("/", new byte[1])), "no name");
     }
 
+    private static int refusal(Runnable r) {
+        try {
+            r.run();
+        } catch (Fat.Refused e) {
+            return e.why;
+        }
+        return 0;
+    }
+
+    static void testMakesAndRemovesDirectories() {
+        Fat fat = scratch();
+        fat.mkdir("/made");
+        fat.mkdir("/made/deeper one");
+        fat.write("/made/deeper one/file.txt", bytes("deep\n"));
+        Fat again = scratch();
+        assertTrue(again.lookup("/made/deeper one").directory, "made");
+        assertEquals("deep\n", text(again.read("/made/deeper one/../deeper one/file.txt")), "through .. of a made directory");
+        assertEquals(Fat.Refused.EXISTS, refusal(() -> fat.mkdir("/made")), "mkdir twice");
+        assertEquals(Fat.Refused.MISSING, refusal(() -> fat.mkdir("/nope/x")), "mkdir in a missing directory");
+        assertEquals(Fat.Refused.NOT_EMPTY, refusal(() -> fat.remove("/made/deeper one", true)), "rmdir of a full one");
+        assertEquals(Fat.Refused.IS_DIRECTORY, refusal(() -> fat.remove("/made", false)), "unlink a directory");
+        assertEquals(Fat.Refused.NOT_DIRECTORY, refusal(() -> fat.remove("/SCRATCH.TXT", true)), "rmdir a file");
+        assertEquals(Fat.Refused.MISSING, refusal(() -> fat.remove("/nope.txt", false)), "unlink nothing");
+        fat.remove("/made/deeper one/file.txt", false);
+        fat.remove("/made/deeper one", true);
+        assertEquals(0, countStartingWith(scratch().list("/made"), "deeper"), "gone");
+        assertTrue(throwsIllegalArgument(() -> scratch().read("/made/deeper one/file.txt")), "and its file");
+    }
+
+    static void testRenames() {
+        Fat fat = scratch();
+        fat.write("/before.txt", bytes("moved\n"));
+        fat.rename("/before.txt", "/after with a long name.txt");
+        Fat again = scratch();
+        assertEquals("moved\n", text(again.read("/after with a long name.txt")), "renamed");
+        assertTrue(!has(again, "/", "before.txt"), "old name gone");
+
+        fat.write("/target.txt", bytes("old\n"));
+        fat.write("/source.txt", bytes("new\n"));
+        fat.rename("/source.txt", "/target.txt");
+        assertEquals("new\n", text(scratch().read("/target.txt")), "replaces a file");
+
+        fat.mkdir("/from dir");
+        fat.write("/from dir/inside.txt", bytes("inside\n"));
+        fat.mkdir("/to dir");
+        fat.rename("/from dir", "/to dir/moved dir");
+        again = scratch();
+        assertEquals("inside\n", text(again.read("/to dir/moved dir/inside.txt")), "a directory moved");
+        assertEquals("new\n", text(again.read("/to dir/moved dir/../../target.txt")), ".. follows the move");
+
+        fat.rename("/target.txt", "/TARGET.TXT");
+        assertTrue(has(scratch(), "/", "TARGET.TXT"), "a change of case only");
+
+        assertEquals(Fat.Refused.INVALID, refusal(() -> fat.rename("/to dir", "/to dir/moved dir/x")), "into itself");
+        assertEquals(Fat.Refused.MISSING, refusal(() -> fat.rename("/nope", "/x")), "nothing to move");
+        assertEquals(Fat.Refused.IS_DIRECTORY, refusal(() -> fat.rename("/TARGET.TXT", "/to dir")), "a file over a directory");
+        assertEquals(Fat.Refused.NOT_DIRECTORY, refusal(() -> fat.rename("/to dir", "/TARGET.TXT")), "a directory over a file");
+    }
+
     static void testWritesFat16() {
         Fat fat = null;
         for (VirtioBlock disk : VirtioBlock.devices()) {

@@ -219,6 +219,28 @@ final class FileTest {
         assertEquals(-SystemCalls.EBADF, t.result(writeReadOnly), "write to O_RDONLY");
     }
 
+    static void testAccess() throws InterruptedException {
+        FileTest t = new FileTest();
+        long hello = t.string("/hello.txt");
+        int file = t.call(SystemCalls.ACCESS, hello, 0, 0);
+        int readWrite = t.call(SystemCalls.ACCESS, hello, 6, 0);
+        int execute = t.call(SystemCalls.ACCESS, hello, 1, 0);
+        int directory = t.call(SystemCalls.ACCESS, t.string("/docs"), 7, 0);
+        int missing = t.call(SystemCalls.ACCESS, t.string("/nope"), 0, 0);
+        int throughFile = t.call(SystemCalls.ACCESS, t.string("/hello.txt/x"), 0, 0);
+        int badMode = t.call(SystemCalls.ACCESS, hello, 8, 0);
+        int at = t.call(SystemCalls.FACCESSAT, SystemCalls.AT_FDCWD, t.string("docs/deeper/NOTES.TXT"), 4);
+        t.run();
+        assertEquals(0, t.result(file), "F_OK on a file");
+        assertEquals(0, t.result(readWrite), "R_OK | W_OK");
+        assertEquals(0, t.result(execute), "X_OK, since files show 0755");
+        assertEquals(0, t.result(directory), "a directory, every bit");
+        assertEquals(-SystemCalls.ENOENT, t.result(missing), "missing");
+        assertEquals(-SystemCalls.ENOTDIR, t.result(throughFile), "a file in the middle of the path");
+        assertEquals(-SystemCalls.EINVAL, t.result(badMode), "mode 8");
+        assertEquals(0, t.result(at), "faccessat, relative");
+    }
+
     static void testDescriptorsRunOut() throws InterruptedException {
         FileTest t = new FileTest();
         long hello = t.string("/hello.txt");

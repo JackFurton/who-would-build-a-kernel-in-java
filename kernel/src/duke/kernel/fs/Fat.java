@@ -41,6 +41,22 @@ public final class Fat {
         }
     }
 
+    /** A change to the tree that the tree as it stands rules out, with which rule, for the system calls' errno. */
+    public static final class Refused extends IllegalArgumentException {
+        public static final int MISSING = 1;
+        public static final int EXISTS = 2;
+        public static final int NOT_EMPTY = 3;
+        public static final int IS_DIRECTORY = 4;
+        public static final int NOT_DIRECTORY = 5;
+        public static final int INVALID = 6;
+        public final int why;
+
+        Refused(int why, String message) {
+            super(message);
+            this.why = why;
+        }
+    }
+
     private static final int SECTOR = VirtioBlock.SECTOR_SIZE;
     private static final int ENTRY_LENGTH = 32;
     private static final int ATTR_VOLUME_LABEL = 0x08;
@@ -283,6 +299,195 @@ public final class Fat {
         }
     }
 
+    /** Deletes the file, or with {@code directory} the empty directory, at {@code path}. */
+    public synchronized void remove(String path, boolean directory) {
+        String name = leaf(path);
+        Entry parent = parentDirectory(path);
+        startWriting();
+        try {
+            Directory dir = new Directory(parent.cluster);
+            int at = dir.find(name);
+            if (at < 0) {
+                throw new Refused(Refused.MISSING, path + ": no such file or directory");
+            }
+            if (dir.directory(at) != directory) {
+                throw new Refused(directory ? Refused.NOT_DIRECTORY : Refused.IS_DIRECTORY, path);
+            }
+            long cluster = dir.cluster(at);
+            if (directory && !emptyDirectory(cluster)) {
+                throw new Refused(Refused.NOT_EMPTY, path + ": directory not empty");
+            }
+            dir.delete(dir.foundFrom, at);
+            freeChain(cluster);
+        } finally {
+            finishWriting();
+        }
+    }
+
+    /** Makes an empty directory at {@code path}, holding just "." and "..". */
+    public synchronized void mkdir(String path) {
+        String name = leaf(path);
+        Entry parent = parentDirectory(path);
+        startWriting();
+        try {
+            Directory dir = new Directory(parent.cluster);
+            if (dir.find(name) >= 0) {
+                throw new Refused(Refused.EXISTS, path + ": file exists");
+            }
+            long cluster = allocate(1)[0];
+            byte[] block = new byte[sectorsPerCluster * SECTOR];
+            dotEntry(block, 0, ".", cluster);
+            dotEntry(block, ENTRY_LENGTH, "..", dotDot(parent.cluster));
+            disk.write(clusterSector(cluster), block);
+            try {
+                add(dir, name, cluster, 0, ATTR_DIRECTORY);
+            } catch (RuntimeException e) {
+                freeChain(cluster);
+                throw e;
+            }
+        } finally {
+            finishWriting();
+        }
+    }
+
+    /**
+     * Moves {@code from} to {@code to}, replacing a file there, or an empty directory if {@code from}
+     * is one, the way rename(2) does. The new entry is written before the old one is deleted, so a
+     * rename cut short leaves both names rather than neither.
+     */
+    public synchronized void rename(String from, String to) {
+        String fromName = leaf(from);
+        String toName = leaf(to);
+        Entry fromParent = parentDirectory(from);
+        Entry toParent = parentDirectory(to);
+        startWriting();
+        try {
+            Directory source = new Directory(fromParent.cluster);
+            int at = source.find(fromName);
+            if (at < 0) {
+                throw new Refused(Refused.MISSING, from + ": no such file or directory");
+            }
+            int start = source.foundFrom;
+            boolean isDirectory = source.directory(at);
+            long cluster = source.cluster(at);
+            long size = u32(source.bytes, at + 28);
+            int attributes = source.bytes[at + 11] & 0x3F;
+            if (isDirectory && cluster != 0 && inside(toParent.cluster, cluster)) {
+                throw new Refused(Refused.INVALID, to + " is inside " + from);
+            }
+            Directory target = new Directory(toParent.cluster);
+            int there = target.find(toName);
+            boolean same = there >= 0 && sameDirectory(fromParent.cluster, toParent.cluster) && there == at;
+            if (same && fromName.equals(toName)) {
+                return;
+            }
+            if (there >= 0 && !same) {
+                if (target.directory(there) != isDirectory) {
+                    throw new Refused(isDirectory ? Refused.NOT_DIRECTORY : Refused.IS_DIRECTORY, to);
+                }
+                long replaced = target.cluster(there);
+                if (isDirectory && !emptyDirectory(replaced)) {
+                    throw new Refused(Refused.NOT_EMPTY, to + ": directory not empty");
+                }
+                target.delete(target.foundFrom, there);
+                freeChain(replaced);
+                target = new Directory(toParent.cluster);
+            }
+            add(target, toName, cluster, size, attributes);
+            // Adding only fills free entries, so the old ones are still where find left them.
+            new Directory(fromParent.cluster).delete(start, at);
+            if (isDirectory && !sameDirectory(fromParent.cluster, toParent.cluster)) {
+                byte[] first = new byte[SECTOR];
+                disk.read(clusterSector(cluster), first);
+                put16(first, ENTRY_LENGTH + 20, (int) (dotDot(toParent.cluster) >> 16));
+                put16(first, ENTRY_LENGTH + 26, (int) dotDot(toParent.cluster));
+                disk.write(clusterSector(cluster), first);
+            }
+        } finally {
+            finishWriting();
+        }
+    }
+
+    /** The last part of {@code path}, refused if it's one FAT can't hold or "." or "..". */
+    private static String leaf(String path) {
+        String trimmed = path.endsWith("/") && path.length() > 1 ? path.substring(0, path.length() - 1) : path;
+        String name = trimmed.substring(trimmed.lastIndexOf('/') + 1);
+        if (!validName(name)) {
+            throw new Refused(Refused.INVALID, path + ": not a name FAT can hold");
+        }
+        return name;
+    }
+
+    /** The directory {@code path}'s last part is in, refused if it's missing or a file. */
+    private Entry parentDirectory(String path) {
+        String trimmed = path.endsWith("/") && path.length() > 1 ? path.substring(0, path.length() - 1) : path;
+        int slash = trimmed.lastIndexOf('/');
+        Entry parent;
+        try {
+            parent = lookup(slash <= 0 ? "/" : trimmed.substring(0, slash));
+        } catch (Refused e) {
+            throw e;
+        } catch (IllegalArgumentException e) {
+            throw new Refused(Refused.MISSING, path + ": no such file or directory");
+        }
+        if (!parent.directory) {
+            throw new Refused(Refused.NOT_DIRECTORY, parent.name + " is not a directory");
+        }
+        return parent;
+    }
+
+    private boolean emptyDirectory(long cluster) {
+        for (Entry e : entries(cluster)) {
+            if (!e.name.equals(".") && !e.name.equals("..")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** True if the directory at {@code cluster} is {@code ancestor} or somewhere under it, found by following "..". */
+    private boolean inside(long cluster, long ancestor) {
+        for (int depth = 0; depth < 1000; depth++) {
+            if (sameDirectory(cluster, ancestor)) {
+                return true;
+            }
+            if (cluster == 0 || cluster == rootCluster) {
+                return false;
+            }
+            long up = -1;
+            for (Entry e : entries(cluster)) {
+                if (e.name.equals("..")) {
+                    up = e.cluster;
+                    break;
+                }
+            }
+            if (up < 0) {
+                return false;
+            }
+            cluster = up;
+        }
+        return false;
+    }
+
+    /** The root is cluster 0 in ".." and FAT16, and rootCluster everywhere else on FAT32. */
+    private boolean sameDirectory(long a, long b) {
+        return (a == 0 ? rootCluster : a) == (b == 0 ? rootCluster : b);
+    }
+
+    /** What ".." holds for a directory in {@code parent}: 0 for the root, as the spec has it. */
+    private long dotDot(long parent) {
+        return parent == 0 || parent == rootCluster ? 0 : parent;
+    }
+
+    private void dotEntry(byte[] block, int at, String name, long cluster) {
+        for (int i = 0; i < 11; i++) {
+            block[at + i] = (byte) (i < name.length() ? name.charAt(i) : ' ');
+        }
+        block[at + 11] = (byte) ATTR_DIRECTORY;
+        put16(block, at + 20, (int) (cluster >> 16));
+        put16(block, at + 26, (int) cluster);
+    }
+
     /**
      * Writes out the FAT, and FAT32's FSInfo free count and next-free hint. fsck.fat reports a
      * count of "unknown" though the spec allows one, and statfs wants the number anyway.
@@ -457,15 +662,22 @@ public final class Fat {
             endAt = end;
         }
 
+        /** Where the last entry {@link #find} found starts: its first long-name entry, or the short one. */
+        int foundFrom;
+
         /** The offset of {@code name}'s short entry, or -1. */
         int find(String name) {
             Names names = new Names();
+            int longStart = -1;
             for (int at = 0; at < endAt; at += ENTRY_LENGTH) {
                 int first = bytes[at] & 0xFF;
                 int attributes = bytes[at + 11] & 0xFF;
                 if (first == DELETED) {
                     names.clear();
                 } else if ((attributes & 0x3F) == ATTR_LONG_NAME) {
+                    if ((first & 0x40) != 0) {
+                        longStart = at;
+                    }
                     names.add(bytes, at);
                 } else if ((attributes & ATTR_VOLUME_LABEL) != 0) {
                     names.clear();
@@ -473,11 +685,28 @@ public final class Fat {
                     String found = names.take(bytes, at);
                     if (sameName(found != null ? found : shortName(bytes, at), name)
                             || found != null && sameName(shortName(bytes, at), name)) {
+                        foundFrom = found != null && longStart >= 0 ? longStart : at;
                         return at;
                     }
                 }
             }
             return -1;
+        }
+
+        /** Marks the entries from {@code from} through the short entry at {@code at} deleted. */
+        void delete(int from, int at) {
+            for (int e = from; e <= at; e += ENTRY_LENGTH) {
+                bytes[e] = (byte) DELETED;
+            }
+            save(from, at + ENTRY_LENGTH - from);
+        }
+
+        long cluster(int at) {
+            return (fat32 ? (long) u16(bytes, at + 20) << 16 : 0) | u16(bytes, at + 26);
+        }
+
+        boolean directory(int at) {
+            return (bytes[at + 11] & ATTR_DIRECTORY) != 0;
         }
 
         /** The offset of the first {@code slots} free entries in a row, or -1. */
