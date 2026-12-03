@@ -195,9 +195,14 @@ public class FatImage {
                 .putLong(at + 24, vaddr).putLong(at + 32, filesz).putLong(at + 40, memsz).putLong(at + 48, 0x1000);
     }
 
-    /** Writes the sample to {@code args[0]}, for make run. */
+    /** Writes the sample to {@code args[0]}, for make run, with each further {@code path=file} added. */
     public static void main(String[] args) throws Exception {
-        writeSample(Path.of(args[0]));
+        Map<String, byte[]> files = new LinkedHashMap<>(sample());
+        for (int i = 1; i < args.length; i++) {
+            String[] pair = args[i].split("=", 2);
+            files.put(pair[0], Files.readAllBytes(Path.of(pair[1])));
+        }
+        write(Path.of(args[0]), files, List.of("big.bin"));
     }
 
     public static void writeSample(Path image) throws Exception {
