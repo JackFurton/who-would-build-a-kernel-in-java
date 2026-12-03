@@ -51,7 +51,7 @@ jobs:
           # attempt can sit on DNS timeouts for 20 minutes. So the network steps get two minutes
           # each, and the install, which needs no network, has no limit of its own: killing dpkg
           # partway would leave packages half configured.
-          packages="qemu-system-x86 ovmf"
+          packages="qemu-system-x86 ovmf dosfstools"
           for attempt in 1 2 3; do
             if timeout 120 sudo apt-get update \
                 && timeout 120 sudo apt-get install -y --no-install-recommends --download-only $packages; then

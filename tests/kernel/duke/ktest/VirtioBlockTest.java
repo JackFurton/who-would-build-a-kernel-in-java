@@ -37,7 +37,7 @@ final class VirtioBlockTest {
     }
 
     static void testFoundEveryDiskAndTheTestDiskIsWritable() {
-        assertEquals(3, VirtioBlock.devices().size(), "the test disk and two FAT disks");
+        assertEquals(4, VirtioBlock.devices().size(), "the test disk and three FAT disks");
         assertTrue(!disk().readOnly(), "writable");
     }
 

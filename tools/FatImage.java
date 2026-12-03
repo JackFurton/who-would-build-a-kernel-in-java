@@ -380,7 +380,8 @@ public class FatImage {
         boot.putInt(36, FAT_SECTORS).putInt(44, 2).putShort(48, (short) 1).putShort(50, (short) 6);
         boot.put(64, (byte) 0x80).put(66, (byte) 0x29).putInt(67, 0x0D0CE000);
         boot.position(71);
-        boot.put("DUKE       FAT32   ".getBytes(StandardCharsets.US_ASCII));
+        // No label: one here would need a matching volume-label entry in the root, which fsck.fat checks.
+        boot.put("NO NAME    FAT32   ".getBytes(StandardCharsets.US_ASCII));
         boot.putShort(510, (short) 0xAA55);
         ByteBuffer info = ByteBuffer.allocate(SECTOR).order(ByteOrder.LITTLE_ENDIAN);
         info.putInt(0, 0x41615252).putInt(484, 0x61417272).putInt(488, -1).putInt(492, -1).putInt(508, 0xAA550000);

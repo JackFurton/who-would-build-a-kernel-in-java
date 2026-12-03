@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -43,6 +44,9 @@ public class KernelTests {
         FatImage.writeSample(fat32);
         Path fat16 = OUT.resolve("fat16");
         FatImage.writeSampleDirectory(fat16);
+        Path scratch = OUT.resolve("scratch.img");
+        FatImage.write(scratch, Map.of("SCRATCH.TXT", "scratch\n".getBytes(StandardCharsets.US_ASCII),
+                "sub/KEEP.TXT", "keep\n".getBytes(StandardCharsets.US_ASCII)), List.of());
         // The disk sits behind a PCIe root port, so the PCI scan has a bridge to follow.
         Postmortem postmortem = Postmortem.in(OUT, OUT.resolve("kernel.map"));
         int loopbackPort;
@@ -58,6 +62,9 @@ public class KernelTests {
                 "-device", "virtio-blk-pci,drive=fat32",
                 "-drive", "if=none,id=fat16,format=raw,snapshot=on,file=fat:16:" + fat16,
                 "-device", "virtio-blk-pci,drive=fat16",
+                // FatWriteTest's, last so boot still mounts the sample.
+                "-drive", "if=none,id=scratch,format=raw,file=" + scratch,
+                "-device", "virtio-blk-pci,drive=scratch",
                 // Frames go out as UDP to a port that sends them straight back, so nobody answers
                 // DHCP. A hub with nothing else on it would do that too, but never finishes a send.
                 "-netdev", "dgram,id=net0,local.type=inet,local.host=127.0.0.1,local.port=" + loopbackPort
@@ -83,6 +90,42 @@ public class KernelTests {
             System.out.println("ktest failed: QEMU exit status " + status + (exited ? "" : " (timed out)"));
             System.exit(1);
         }
+        if (!fsck(scratch)) {
+            System.exit(1);
+        }
+    }
+
+    /**
+     * fsck.fat -n over what FatWriteTest wrote, natively if dosfstools is installed, else in
+     * Docker. With neither, it says so and passes, since the kernel's own read-back still ran.
+     */
+    static boolean fsck(Path image) throws Exception {
+        List<String> command;
+        if (onPath("fsck.fat")) {
+            command = List.of("fsck.fat", "-n", image.toString());
+        } else if (onPath("docker")) {
+            command = List.of("docker", "run", "-q", "--rm", "-v", image.getParent() + ":/d:ro", CTests.ALPINE,
+                    "sh", "-c", "apk add -q dosfstools >/dev/null && fsck.fat -n /d/" + image.getFileName());
+        } else {
+            System.out.println("ktest: no fsck.fat or docker, so the scratch disk wasn't checked");
+            return true;
+        }
+        JsTests.Result result = JsTests.run(command);
+        if (result.exit() != 0) {
+            System.out.println("ktest: fsck.fat found problems on " + image + "\n" + result.output().indent(4));
+            return false;
+        }
+        System.out.println("ktest: fsck.fat -n found nothing wrong with the scratch disk");
+        return true;
+    }
+
+    static boolean onPath(String program) {
+        for (String dir : System.getenv().getOrDefault("PATH", "").split(java.io.File.pathSeparator)) {
+            if (Files.isExecutable(Path.of(dir, program))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static final int DISK_SECTORS = 64;
