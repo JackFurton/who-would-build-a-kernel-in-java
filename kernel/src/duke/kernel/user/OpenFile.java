@@ -14,9 +14,9 @@ abstract class OpenFile {
     static final int SEEK_CUR = 1;
     static final int SEEK_END = 2;
 
-    // st_mode's file types, with the permission bits a read-only filesystem would show.
-    static final int MODE_REGULAR = 0100444;
-    static final int MODE_DIRECTORY = 0040555;
+    // st_mode's file types, with the permission bits Linux's vfat shows by default.
+    static final int MODE_REGULAR = 0100644;
+    static final int MODE_DIRECTORY = 0040755;
     static final int MODE_CHARACTER = 0020620;
     static final int MODE_FIFO = 0010600;
 
@@ -25,6 +25,11 @@ abstract class OpenFile {
 
     static OpenFile file(byte[] contents, long inode) {
         return new DiskFile(contents, null, null, inode);
+    }
+
+    /** {@code path} is where writes go back to, or null if this open can't write. */
+    static OpenFile file(byte[] contents, long inode, String path, boolean readable, boolean append) {
+        return new DiskFile(contents, null, null, inode, path, readable, append);
     }
 
     static OpenFile directory(String path, List<Fat.Entry> listing, long inode) {
@@ -49,6 +54,11 @@ abstract class OpenFile {
 
     long inode() {
         return 0;
+    }
+
+    /** fsync and fdatasync: only disk files have anything to write back. */
+    long sync() {
+        return -SystemCalls.EINVAL;
     }
 
     /** Only the console is a terminal. */

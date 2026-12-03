@@ -26,6 +26,8 @@ public final class SystemCalls {
     public static final int CLOSE = 3;
     public static final int STAT = 4;
     public static final int FCNTL = 72;
+    public static final int FSYNC = 74;
+    public static final int FDATASYNC = 75;
     public static final int FSTAT = 5;
     public static final int LSTAT = 6;
     public static final int GETDENTS64 = 217;
@@ -79,7 +81,10 @@ public final class SystemCalls {
     public static final int EACCES = 13;
     public static final int EFAULT = 14;
     public static final int ENOTDIR = 20;
+    public static final int EEXIST = 17;
     public static final int EISDIR = 21;
+    public static final int EFBIG = 27;
+    public static final int ENOSPC = 28;
     public static final int EINVAL = 22;
     public static final int ENOTTY = 25;
     public static final int EMFILE = 24;
@@ -104,7 +109,9 @@ public final class SystemCalls {
     public static final int O_WRONLY = 1;
     public static final int O_RDWR = 2;
     public static final int O_CREAT = 0x40;
+    public static final int O_EXCL = 0x80;
     public static final int O_TRUNC = 0x200;
+    public static final int O_APPEND = 0x400;
     public static final int O_DIRECTORY = 0x10000;
     public static final int O_CLOEXEC = 0x80000;
     public static final int F_DUPFD = 0;
@@ -181,6 +188,9 @@ public final class SystemCalls {
             result = files().close(a0) ? 0 : -EBADF;
         } else if (number == FCNTL) {
             result = fcntl(a0, a1, a2);
+        } else if (number == FSYNC || number == FDATASYNC) {
+            OpenFile file = files().get(a0);
+            result = file == null ? -EBADF : file.sync();
         } else if (number == DUP) {
             result = files().dup(a0);
         } else if (number == DUP2) {
@@ -612,13 +622,16 @@ public final class SystemCalls {
     }
 
     /**
-     * Read-only, so any flag that would write is refused. With no working directory yet, a relative
-     * path is relative to the root.
+     * A file that's written is read whole first and written back whole when the last descriptor
+     * closes. Creating or truncating one happens on the disk straight away, so it shows up in
+     * listings and to other opens at once, the way it would on Linux.
      */
     private static long open(int directory, long pathAddress, long flags) {
-        if ((flags & (O_ACCMODE | O_CREAT | O_TRUNC)) != 0) {
-            return -EROFS;
+        int access = (int) (flags & O_ACCMODE);
+        if (access == O_ACCMODE) {
+            return -EINVAL;
         }
+        boolean writing = access != O_RDONLY;
         String path = userString(pathAddress);
         if (path == null) {
             return -EFAULT;
@@ -639,20 +652,81 @@ public final class SystemCalls {
         }
         OpenFile file;
         try {
-            Fat.Entry entry = fs.lookup(path);
-            if (entry.directory) {
+            Fat.Entry entry = existing(fs, path);
+            if (entry == null && !fs.lookup(parent(path)).directory) {
+                return -ENOTDIR;
+            }
+            if (entry != null && (flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) {
+                return -EEXIST;
+            }
+            if (entry != null && entry.directory) {
+                if (writing || (flags & O_CREAT) != 0 && !path.endsWith("/")) {
+                    return -EISDIR;
+                }
                 file = OpenFile.directory(withoutSlash(path), fs.listing(path), fs.inode(entry));
             } else if ((flags & O_DIRECTORY) != 0) {
+                return entry == null && (flags & O_CREAT) == 0 ? -ENOENT : -ENOTDIR;
+            } else if (entry == null && (flags & O_CREAT) == 0) {
+                return -ENOENT;
+            } else if (entry != null && path.endsWith("/")) {
                 return -ENOTDIR;
             } else {
-                file = OpenFile.file(fs.read(path), fs.inode(entry));
+                byte[] contents;
+                if (entry == null || writing && (flags & O_TRUNC) != 0) {
+                    if (path.endsWith("/")) {
+                        return -EISDIR;
+                    }
+                    long made = create(fs, path);
+                    if (made < 0) {
+                        return made;
+                    }
+                    contents = new byte[0];
+                    entry = fs.lookup(path);
+                } else {
+                    contents = fs.read(path);
+                }
+                file = writing
+                        ? OpenFile.file(contents, fs.inode(entry), path, access == O_RDWR, (flags & O_APPEND) != 0)
+                        : OpenFile.file(contents, fs.inode(entry));
             }
         } catch (IllegalArgumentException e) {
             return -ENOENT;
         } catch (IllegalStateException e) {
             return -EIO;
         }
-        return files().add(file, (flags & O_CLOEXEC) != 0, O_RDONLY);
+        return files().add(file, (flags & O_CLOEXEC) != 0, access);
+    }
+
+    /** The entry at {@code path}, or null if there's nothing there. A path through a file throws. */
+    private static Fat.Entry existing(Fat fs, String path) {
+        try {
+            return fs.lookup(path);
+        } catch (IllegalArgumentException e) {
+            // Only a missing last part means the file could be made; a missing directory throws again.
+            fs.lookup(parent(path));
+            return null;
+        }
+    }
+
+    /** The directory {@code path} is in, for an absolute path. */
+    private static String parent(String path) {
+        int slash = withoutSlash(path).lastIndexOf('/');
+        return slash <= 0 ? "/" : path.substring(0, slash);
+    }
+
+    /** Writes an empty file at {@code path}: 0, or the error Linux would give. */
+    private static long create(Fat fs, String path) {
+        if (fs.disk().readOnly()) {
+            return -EROFS;
+        }
+        try {
+            fs.write(path, new byte[0]);
+        } catch (Fat.NoSpace e) {
+            return -ENOSPC;
+        } catch (IllegalArgumentException e) {
+            return -EINVAL;
+        }
+        return 0;
     }
 
     /** O_CLOEXEC only: there's no O_NONBLOCK yet, and a caller asking for it can't do without. */

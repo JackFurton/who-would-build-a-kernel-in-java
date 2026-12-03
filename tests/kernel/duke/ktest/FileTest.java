@@ -89,7 +89,7 @@ final class FileTest {
         assertEquals("from", t.buffer(200, 4), "read after seeking");
         assertEquals(17, t.result(end), "SEEK_END");
         assertEquals(0, t.result(stat), "fstat");
-        assertEquals(0100444, (int) t.peek(STAT + 24, 4), "st_mode: a read-only regular file");
+        assertEquals(0100644, (int) t.peek(STAT + 24, 4), "st_mode: a regular file");
         assertEquals(17, t.peek(STAT + 48, 8), "st_size");
         assertEquals(4, t.result(dir), "a directory opens");
         assertEquals(-SystemCalls.EISDIR, t.result(readDir), "but doesn't read");
@@ -105,8 +105,6 @@ final class FileTest {
         long buffer = t.p.data + BUFFER;
         int missing = t.call(SystemCalls.OPEN, t.string("/nope"), 0, 0);
         int missingDir = t.call(SystemCalls.OPEN, t.string("/nope/hello.txt"), 0, 0);
-        int writeOnly = t.call(SystemCalls.OPEN, hello, 1, 0);
-        int create = t.call(SystemCalls.OPEN, hello, SystemCalls.O_CREAT, 0);
         int kernel = t.call(SystemCalls.OPEN, Magic.addressOf(t), 0, 0);
         int notDir = t.call(SystemCalls.OPEN, hello, SystemCalls.O_DIRECTORY, 0);
         long relative = t.string("hello.txt");
@@ -123,8 +121,6 @@ final class FileTest {
         t.run();
         assertEquals(-SystemCalls.ENOENT, t.result(missing), "no such file");
         assertEquals(-SystemCalls.ENOENT, t.result(missingDir), "no such directory");
-        assertEquals(-SystemCalls.EROFS, t.result(writeOnly), "O_WRONLY");
-        assertEquals(-SystemCalls.EROFS, t.result(create), "O_CREAT");
         assertEquals(-SystemCalls.EFAULT, t.result(kernel), "a path in kernel memory");
         assertEquals(-SystemCalls.ENOTDIR, t.result(notDir), "O_DIRECTORY on a file");
         assertEquals(-SystemCalls.ENOTDIR, t.result(fromConsole), "openat relative to the console");
@@ -138,6 +134,89 @@ final class FileTest {
         assertEquals(-SystemCalls.EINVAL, t.result(beforeStart), "before the start");
         assertEquals(0020620, (int) t.peek(STAT + 24, 4), "the console is a character device");
         assertEquals(0, t.result(statConsole), "fstat on the console");
+    }
+
+    // Writes go to the boot disk's root under names nothing else in ktest reads or lists.
+    static void testWriteAppendAndReadBack() throws InterruptedException {
+        FileTest t = new FileTest();
+        long path = t.string("/written by ktest.txt");
+        long hello = t.string("hello");
+        long more = t.string(" more");
+        long j = t.string("J");
+        long buffer = t.p.data + BUFFER;
+        int wronly = SystemCalls.O_WRONLY | SystemCalls.O_CREAT | SystemCalls.O_TRUNC;
+        int create = t.call(SystemCalls.OPEN, path, wronly, 0644);
+        int write = t.call(SystemCalls.WRITE, 3, hello, 5);
+        int readWriteOnly = t.call(SystemCalls.READ, 3, buffer, 1);
+        int mode = t.call(SystemCalls.FCNTL, 3, SystemCalls.F_GETFL, 0);
+        int sync = t.call(SystemCalls.FSYNC, 3, 0, 0);
+        int close = t.call(SystemCalls.CLOSE, 3, 0, 0);
+        int append = t.call(SystemCalls.OPEN, path, SystemCalls.O_WRONLY | SystemCalls.O_APPEND, 0);
+        int seek = t.call(SystemCalls.LSEEK, 3, 0, 0);
+        int appended = t.call(SystemCalls.WRITE, 3, more, 5);
+        t.call(SystemCalls.CLOSE, 3, 0, 0);
+        int both = t.call(SystemCalls.OPEN, path, SystemCalls.O_RDWR, 0);
+        int overwrite = t.call(SystemCalls.WRITE, 3, j, 1);
+        t.call(SystemCalls.LSEEK, 3, 0, 0);
+        int read = t.call(SystemCalls.READ, 3, buffer, 64);
+        int stat = t.call(SystemCalls.FSTAT, 3, t.p.data + STAT, 0);
+        t.call(SystemCalls.CLOSE, 3, 0, 0);
+        int reopen = t.call(SystemCalls.OPEN, path, 0, 0);
+        int reread = t.call(SystemCalls.READ, 3, buffer + 100, 64);
+        int truncate = t.call(SystemCalls.OPEN, path, wronly, 0);
+        int truncated = t.call(SystemCalls.FSTAT, 4, t.p.data + STAT + 200, 0);
+        int syncConsole = t.call(SystemCalls.FSYNC, 1, 0, 0);
+        t.run();
+        assertEquals(3, t.result(create), "O_CREAT");
+        assertEquals(5, t.result(write), "write");
+        assertEquals(-SystemCalls.EBADF, t.result(readWriteOnly), "read from O_WRONLY");
+        assertEquals(SystemCalls.O_WRONLY, t.result(mode), "F_GETFL");
+        assertEquals(0, t.result(sync), "fsync");
+        assertEquals(0, t.result(close), "close");
+        assertEquals(3, t.result(append), "O_APPEND");
+        assertEquals(0, t.result(seek), "lseek to 0");
+        assertEquals(5, t.result(appended), "appended anyway");
+        assertEquals(3, t.result(both), "O_RDWR");
+        assertEquals(1, t.result(overwrite), "overwrite the first byte");
+        assertEquals(10, t.result(read), "bytes read back");
+        assertEquals("Jello more", t.buffer(0, 10), "contents");
+        assertEquals(0, t.result(stat), "fstat");
+        assertEquals(10, t.peek(STAT + 48, 8), "st_size while open");
+        assertEquals(3, t.result(reopen), "reopen");
+        assertEquals(10, t.result(reread), "bytes after close");
+        assertEquals("Jello more", t.buffer(100, 10), "written back on close");
+        assertEquals(4, t.result(truncate), "O_TRUNC");
+        assertEquals(0, t.result(truncated), "fstat after O_TRUNC");
+        assertEquals(0, t.peek(STAT + 200 + 48, 8), "O_TRUNC empties it");
+        assertEquals(-SystemCalls.EINVAL, t.result(syncConsole), "fsync on the console");
+    }
+
+    static void testWriteErrors() throws InterruptedException {
+        FileTest t = new FileTest();
+        int wronly = SystemCalls.O_WRONLY | SystemCalls.O_CREAT;
+        int exists = t.call(SystemCalls.OPEN, t.string("/hello.txt"), wronly | SystemCalls.O_EXCL, 0);
+        int directory = t.call(SystemCalls.OPEN, t.string("/docs"), SystemCalls.O_WRONLY, 0);
+        int missingDir = t.call(SystemCalls.OPEN, t.string("/nope/x.txt"), wronly, 0);
+        int throughFile = t.call(SystemCalls.OPEN, t.string("/hello.txt/x.txt"), wronly, 0);
+        int throughFileNoCreate = t.call(SystemCalls.OPEN, t.string("/hello.txt/x.txt"), 0, 0);
+        int badName = t.call(SystemCalls.OPEN, t.string("/what?.txt"), wronly, 0);
+        int slash = t.call(SystemCalls.OPEN, t.string("/new dir/"), wronly, 0);
+        int fileSlash = t.call(SystemCalls.OPEN, t.string("/hello.txt/"), 0, 0);
+        int accessMode = t.call(SystemCalls.OPEN, t.string("/hello.txt"), 3, 0);
+        int readOnly = t.call(SystemCalls.OPEN, t.string("/hello.txt"), 0, 0);
+        int writeReadOnly = t.call(SystemCalls.WRITE, 3, t.p.data, 1);
+        t.run();
+        assertEquals(-SystemCalls.EEXIST, t.result(exists), "O_EXCL on a file that's there");
+        assertEquals(-SystemCalls.EISDIR, t.result(directory), "a directory for writing");
+        assertEquals(-SystemCalls.ENOENT, t.result(missingDir), "in a missing directory");
+        assertEquals(-SystemCalls.ENOTDIR, t.result(throughFile), "a file as a directory, O_CREAT");
+        assertEquals(-SystemCalls.ENOTDIR, t.result(throughFileNoCreate), "a file as a directory");
+        assertEquals(-SystemCalls.EINVAL, t.result(badName), "a name FAT can't hold");
+        assertEquals(-SystemCalls.EISDIR, t.result(slash), "O_CREAT with a trailing slash");
+        assertEquals(-SystemCalls.ENOTDIR, t.result(fileSlash), "a file with a trailing slash");
+        assertEquals(-SystemCalls.EINVAL, t.result(accessMode), "access mode 3");
+        assertEquals(3, t.result(readOnly), "O_RDONLY");
+        assertEquals(-SystemCalls.EBADF, t.result(writeReadOnly), "write to O_RDONLY");
     }
 
     static void testDescriptorsRunOut() throws InterruptedException {

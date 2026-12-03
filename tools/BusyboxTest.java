@@ -87,6 +87,16 @@ public class BusyboxTest {
             List.of("sh", "-c", "cd /bin && ./busybox echo run by a relative path"),
             List.of("sh", "-c", "cd /nope"),
             List.of("sh", "-c", "cd /hello.txt"),
+            // On Linux only / itself is writable (the sample's entries are mounted read-only) and
+            // every case gets a fresh container, while on Duke files stay for the cases after. So
+            // each of these writes to a name of its own, at the top.
+            List.of("sh", "-c", "echo hello > /out.txt; cat /out.txt"),
+            List.of("sh", "-c", "echo one > /append.txt; echo two >> /append.txt; cat /append.txt"),
+            List.of("sh", "-c", "cp /hello.txt /copy.txt && cmp /hello.txt /copy.txt && echo same"),
+            List.of("sh", "-c", "cp /big.bin /big-copy.bin && md5sum /big-copy.bin"),
+            List.of("sh", "-c", "seq 2000 > /seq.txt; tail -n 2 /seq.txt; wc -c /seq.txt"),
+            List.of("sh", "-c", "echo x > /docs/nope/y.txt"),
+            List.of("sh", "-c", "echo x > /hello.txt/y"),
             // httpd goes into the background, and wget reaches it over loopback.
             List.of("sh", "-c", "/bin/busybox httpd -p 8081 -h /docs && /bin/busybox wget -qO- http://127.0.0.1:8081/deeper/NOTES.TXT"));
 
