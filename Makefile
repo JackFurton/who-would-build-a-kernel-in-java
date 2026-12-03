@@ -59,10 +59,12 @@ $(BUILD)/limine/BOOTX64.EFI:
 $(BUILD)/esp/boot/kernel.elf: $(BUILD)/kernel.elf $(BUILD)/limine/BOOTX64.EFI boot/limine.conf
 	tools/make-esp.sh $(BUILD)/esp $(BUILD)/limine/BOOTX64.EFI boot/limine.conf $(BUILD)/kernel.elf
 
-# The sample disk shell-test uses, so run and httpd have files.
-$(BUILD)/sample.img: tools/FatImage.java
+# The sample disk shell-test uses, so run and httpd have files, and /bin/busybox once
+# busybox-test has built it. Building it here would make run need Docker.
+BUSYBOX := $(wildcard $(BUILD)/busybox/busybox)
+$(BUILD)/sample.img: tools/FatImage.java $(BUSYBOX)
 	@mkdir -p $(BUILD)
-	java tools/FatImage.java $@
+	java tools/FatImage.java $@ $(if $(BUSYBOX),bin/busybox=$(BUSYBOX))
 
 run: all $(BUILD)/sample.img
 	tools/qemu.sh $(BUILD)/esp -serial mon:stdio \
