@@ -30,6 +30,8 @@ public class ShellTest {
 
     static final Path ESP = Harness.ROOT.resolve("build/esp");
     static final Path OUT = Harness.ROOT.resolve("build/shell-test");
+    static final int FONT_WIDTH = 8;
+    static final int FONT_HEIGHT = 16;
     static final long TIMEOUT_MILLIS = 120_000;
 
     /** What the churn command's second loop adds up: the ids 0, 100, ... plus the lengths of "item<id>". */
@@ -246,12 +248,7 @@ public class ShellTest {
             return 1;
         }
         Path ppm = OUT.resolve("screen.ppm");
-        command(monitor, "screendump " + ppm);
-        for (int i = 0; i < 100 && (!Files.exists(ppm) || Files.size(ppm) == 0); i++) {
-            Thread.sleep(50);
-        }
-        Thread.sleep(200);
-        byte[] image = Files.readAllBytes(ppm);
+        byte[] image = screendump(monitor, ppm);
         // P6 header: magic, width, height, max value, each followed by whitespace.
         String[] header = new String(image, 0, 32, StandardCharsets.US_ASCII).split("\\s+");
         int width = Integer.parseInt(header[1]);
@@ -260,11 +257,11 @@ public class ShellTest {
         int mismatches = 0;
         for (int i = 0; i < 3; i++) {
             int c = "XYZ".charAt(i);
-            for (int y = 0; y < 16; y++) {
+            for (int y = 0; y < FONT_HEIGHT; y++) {
                 int bits = glyphs.charAt(c * 16 + y);
-                for (int x = 0; x < 8; x++) {
-                    int px = i * 8 + x;
-                    int py = 16 + y;
+                for (int x = 0; x < FONT_WIDTH; x++) {
+                    int px = i * FONT_WIDTH + x;
+                    int py = FONT_HEIGHT + y;
                     int red = image[headerLength + 3 * (py * width + px)] & 0xFF;
                     boolean lit = red > 0x80;
                     if (lit != ((bits & (0x80 >> x)) != 0)) {
@@ -273,12 +270,66 @@ public class ShellTest {
                 }
             }
         }
-        if (mismatches == 0) {
+        int fontMismatches = mismatches;
+        mismatches = 0;
+
+        int tabFrom = output.length();
+        type(serial, "clear\ncat tabs.txt\n");
+        if (!await("A\tB", tabFrom) || !await("duke> ", Math.max(tabFrom, output.length() - 8))) {
+            System.out.println("FAIL framebuffer: tabbed file did not return to the prompt");
+            return 1;
+        }
+        keys(monitor, "x backspace");
+        image = screendump(monitor, ppm);
+        header = new String(image, 0, 32, StandardCharsets.US_ASCII).split("\\s+");
+        width = Integer.parseInt(header[1]);
+        headerLength = String.join("\n", header[0], header[1] + " " + header[2], header[3]).length() + 1;
+        for (int character : new int[] {'A', 'B'}) {
+            int column = character == 'A' ? 0 : 8;
+            int bitsOffset = character * FONT_HEIGHT;
+            for (int y = 0; y < FONT_HEIGHT; y++) {
+                int bits = glyphs.charAt(bitsOffset + y);
+                for (int x = 0; x < FONT_WIDTH; x++) {
+                    int px = column * FONT_WIDTH + x;
+                    int py = FONT_HEIGHT + y;
+                    int red = image[headerLength + 3 * (py * width + px)] & 0xFF;
+                    if ((red > 0x80) != ((bits & (0x80 >> x)) != 0)) {
+                        mismatches++;
+                    }
+                }
+            }
+        }
+        for (int y = FONT_HEIGHT; y < 2 * FONT_HEIGHT; y++) {
+            for (int x = FONT_WIDTH; x < 8 * FONT_WIDTH; x++) {
+                int pixel = headerLength + 3 * (y * width + x);
+                if ((image[pixel] & 0xFF) != 0 || (image[pixel + 1] & 0xFF) != 0 || (image[pixel + 2] & 0xFF) != 0) {
+                    mismatches++;
+                }
+            }
+        }
+        int cursorY = 3 * FONT_HEIGHT - 1;
+        for (int x = 6 * FONT_WIDTH; x < 7 * FONT_WIDTH; x++) {
+            int red = image[headerLength + 3 * (cursorY * width + x)] & 0xFF;
+            if (red <= 0x80) {
+                mismatches++;
+            }
+        }
+        if (fontMismatches == 0 && mismatches == 0) {
             System.out.println("ok   framebuffer");
             return 0;
         }
-        System.out.println("FAIL framebuffer: " + mismatches + " of 384 pixels differ from the font (see " + ppm + ")");
+        System.out.println("FAIL framebuffer: " + fontMismatches + " font pixels and " + mismatches
+                + " tab/cursor pixels differ (see " + ppm + ")");
         return 1;
+    }
+
+    static byte[] screendump(Path monitor, Path ppm) throws Exception {
+        command(monitor, "screendump " + ppm);
+        for (int i = 0; i < 100 && (!Files.exists(ppm) || Files.size(ppm) == 0); i++) {
+            Thread.sleep(50);
+        }
+        Thread.sleep(200);
+        return Files.readAllBytes(ppm);
     }
 
     /** The glyph table from the kernel's own Font class, compiled for the host. */

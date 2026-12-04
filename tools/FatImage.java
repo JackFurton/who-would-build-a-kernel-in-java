@@ -47,6 +47,7 @@ public class FatImage {
     public static Map<String, byte[]> sample() {
         Map<String, byte[]> files = new LinkedHashMap<>();
         files.put("hello.txt", "hello from FAT32\n".getBytes(StandardCharsets.US_ASCII));
+        files.put("tabs.txt", "A\tB\n".getBytes(StandardCharsets.US_ASCII));
         files.put("README.TXT", "short names only\n".getBytes(StandardCharsets.US_ASCII));
         files.put("A Long File Name.md", "long names work\n".getBytes(StandardCharsets.US_ASCII));
         files.put("exactly-twenty-six-chars.x", "no terminator\n".getBytes(StandardCharsets.US_ASCII));
