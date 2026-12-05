@@ -14,6 +14,8 @@ public final class Input {
     public static final int KEY_HOME   = 0x103;
     public static final int KEY_END    = 0x104;
     public static final int KEY_DELETE = 0x105;
+    public static final int KEY_UP     = 0x106;
+    public static final int KEY_DOWN   = 0x107;
     /** What {@link #take} returns instead of a character once the calling process has been killed. */
     public static final int KILLED = -1;
     public static final int CTRL_C = 3;

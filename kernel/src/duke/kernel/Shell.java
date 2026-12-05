@@ -23,6 +23,8 @@ public final class Shell {
 
     public static final String PROMPT = "duke> ";
     private static final long NC_IDLE_NANOS = 10_000_000_000L;
+    private static final String[] HISTORY = new String[20];
+    private static int historySize;
 
     private Shell() {
     }
@@ -30,7 +32,7 @@ public final class Shell {
     public static void run() {
         while (true) {
             Console.print(PROMPT);
-            String line = readLine();
+            String line = readLine(true);
             try {
                 execute(line.strip());
             } catch (RuntimeException e) {
@@ -44,8 +46,14 @@ public final class Shell {
      * the calling process is killed while it waits.
      */
     public static String readLine() {
+        return readLine(false);
+    }
+
+    private static String readLine(boolean historyEnabled) {
         StringBuilder line = new StringBuilder();
         int pos = 0;
+        int historyIndex = historySize;
+        String draft = null;
 
         while (true) {
             int c = Input.take();
@@ -54,6 +62,9 @@ public final class Shell {
             }
             if (c == '\n') {
                 Console.println("");
+                if (historyEnabled) {
+                    addHistory(line.toString());
+                }
                 return line.toString();
             }
             if (c == Input.CTRL_C) {
@@ -62,6 +73,22 @@ public final class Shell {
             }
 
             switch (c) {
+                case Input.KEY_UP -> {
+                    if (historyEnabled && historyIndex > 0) {
+                        if (historyIndex == historySize) {
+                            draft = line.toString();
+                        }
+                        historyIndex--;
+                        pos = replaceLine(line, pos, HISTORY[historyIndex]);
+                    }
+                }
+                case Input.KEY_DOWN -> {
+                    if (historyEnabled && historyIndex < historySize) {
+                        historyIndex++;
+                        String replacement = historyIndex == historySize ? draft : HISTORY[historyIndex];
+                        pos = replaceLine(line, pos, replacement == null ? "" : replacement);
+                    }
+                }
                 case Input.KEY_LEFT -> {
                     if (pos > 0) {
                         pos--;
@@ -110,6 +137,38 @@ public final class Shell {
                 }
             }
         }
+    }
+
+    private static void addHistory(String command) {
+        if (command.strip().isEmpty()) {
+            return;
+        }
+        if (historySize == HISTORY.length) {
+            for (int i = 1; i < historySize; i++) {
+                HISTORY[i - 1] = HISTORY[i];
+            }
+            historySize--;
+        }
+        HISTORY[historySize++] = command;
+    }
+
+    private static int replaceLine(StringBuilder line, int pos, String replacement) {
+        for (int i = 0; i < pos; i++) {
+            Console.print("\b");
+        }
+        int oldLength = line.length();
+        line.setLength(0);
+        line.append(replacement);
+        for (int i = 0; i < line.length(); i++) {
+            Console.write(line.charAt(i));
+        }
+        for (int i = line.length(); i < oldLength; i++) {
+            Console.print(" ");
+        }
+        for (int i = line.length(); i < oldLength; i++) {
+            Console.print("\b");
+        }
+        return line.length();
     }
 
     private static void redrawFrom(StringBuilder line, int pos) {

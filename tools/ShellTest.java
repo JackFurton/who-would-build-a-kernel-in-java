@@ -66,7 +66,11 @@ public class ShellTest {
         Path monitor = postmortem.monitor;
         Path fat32 = OUT.resolve("fat32.img");
         FatImage.writeSample(fat32);
-        List<String> command = new ArrayList<>(List.of("tools/qemu.sh", ESP.toString(), "-serial", "stdio",
+        List<String> command = new ArrayList<>();
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            command.add(System.getenv().getOrDefault("BASH", "bash"));
+        }
+        command.addAll(List.of("tools/qemu.sh", ESP.toString(), "-serial", "stdio",
                 "-drive", "if=none,id=fat32,format=raw,snapshot=on,file=" + fat32,
                 "-device", "virtio-blk-pci,drive=fat32",
                 // Not QEMU's default 10.0.2.0/24, so only an address from DHCP reaches the gateway.
@@ -89,12 +93,18 @@ public class ShellTest {
                 new ProcessBuilder("sh", "-c", "ps -eo pid,pcpu,etime,args --sort=-pcpu 2>/dev/null | head -12 || ps -Ao pid,pcpu,etime,command -r | head -12")
                         .inheritIO().start().waitFor();
                 System.out.print(postmortem.report());
-                qemu.destroy();
-                qemu.waitFor(10, TimeUnit.SECONDS);
+                stopQemu(qemu);
                 Files.writeString(OUT.resolve("serial.log"), output.toString());
                 System.out.println("shell-test: the kernel never reached its prompt (QEMU " + state + "); QEMU said:\n"
                         + clean(output.toString()).indent(4));
                 System.exit(1);
+            }
+            if (args.length > 0 && args[0].equals("--history-only")) {
+                failures += historyTests(monitor);
+                stopQemu(qemu);
+                Files.writeString(OUT.resolve("serial.log"), output.toString());
+                System.out.println("shell-test: " + (checks - failures) + "/" + checks + " passed");
+                System.exit(failures == 0 ? 0 : 1);
             }
             failures += check("serial", () -> type(serial, "echo hello over serial\n"), "hello over serial");
             failures += check("serial editing", () -> type(serial, "ecxx\u007f\u007fho fixed\n"), "fixed");
@@ -117,6 +127,7 @@ public class ShellTest {
             failures += check("unknown command", () -> type(serial, "frobnicate\n"), "unknown command: frobnicate (try help)");
             failures += check("ps/2 keyboard", () -> keys(monitor, "u p t i m e ret"), "up ");
             failures += check("ps/2 shift", () -> keys(monitor, "e c h o spc shift-d u k e shift-1 ret"), "Duke!");
+            failures += historyTests(monitor);
             failures += check("mem", () -> type(serial, "mem\n"), "frames: ");
             failures += check("threads", () -> type(serial, "threads\n"), "main: running");
             failures += check("pci host bridge", () -> type(serial, "pci\n"), "00:00.0 8086:29c0 class 06.00.00");
@@ -227,8 +238,7 @@ public class ShellTest {
             failures += framebuffer(serial, monitor);
             failures += check("panic", () -> type(serial, "panic\n"), "PANIC: requested from the shell");
         } finally {
-            qemu.destroy();
-            qemu.waitFor(10, TimeUnit.SECONDS);
+            stopQemu(qemu);
             Files.writeString(OUT.resolve("serial.log"), output.toString());
         }
         System.out.println("shell-test: " + (checks - failures) + "/" + checks + " passed");
@@ -409,6 +419,16 @@ public class ShellTest {
         void run() throws Exception;
     }
 
+    static int historyTests(Path monitor) throws Exception {
+        int failures = 0;
+        failures += check("ps/2 command history", () -> keys(monitor,
+                "e c h o spc h i s t o r y spc 1 ret up ret"),
+                "history 1\nduke> echo history 1\nhistory 1");
+        failures += check("ps/2 history restores draft", () -> keys(monitor,
+                "e c h o spc d r a f t up down ret"), "\ndraft\n");
+        return failures;
+    }
+
     /** Runs {@code action}, then waits for {@code expected} to appear after where output stood before. */
     static int check(String name, Action action, String expected) throws Exception {
         checks++;
@@ -490,6 +510,15 @@ public class ShellTest {
                 // Give each key's press and release time to reach the guest before the next.
                 Thread.sleep(80);
             }
+        }
+    }
+
+    static void stopQemu(Process qemu) throws InterruptedException {
+        qemu.descendants().forEach(ProcessHandle::destroyForcibly);
+        qemu.destroy();
+        if (!qemu.waitFor(10, TimeUnit.SECONDS)) {
+            qemu.destroyForcibly();
+            qemu.waitFor(10, TimeUnit.SECONDS);
         }
     }
 
