@@ -1,5 +1,6 @@
 BUILD := build
-DUKEC := compiler/build/install/dukec/bin/dukec
+DUKEC_TARGET := compiler/build/install/dukec/bin/dukec
+DUKEC := $(DUKEC_TARGET)
 JSC   := compiler/build/install/dukec/bin/jsc
 
 # v11.x-binary. Bump deliberately: the Limine protocol changes between majors.
@@ -14,40 +15,50 @@ OVMF ?= $(firstword $(wildcard \
 	/usr/share/qemu/OVMF.fd))
 export OVMF
 
+ifeq ($(OS),Windows_NT)
+SHELL := $(if $(BASH),$(BASH),sh)
+DUKEC_TARGET := compiler/build/install/dukec/bin/dukec.bat
+DUKEC := compiler\build\install\dukec\bin\dukec.bat
+PATH_SEPARATOR := ;
+else
+PATH_SEPARATOR := :
+endif
+
 # make run forwards this host port to the guest's 80, for httpd. QEMU won't start if it's taken.
 HTTP_PORT ?= 8080
 
-KERNEL_SRCS   := $(shell find kernel/src -name '*.java')
+rwildcard = $(wildcard $1$2) $(foreach d,$(filter %/,$(wildcard $1*/)),$(call rwildcard,$(d),$2))
+KERNEL_SRCS   := $(call rwildcard,kernel/src/,*.java)
 # JavaScript modules: jsc translates them to Java under build/jsgen, and the kernel compiles that as
 # one more source root. dukec includes duke/js/gen by default, so nothing refers to the generated code.
 JS_SRCS       := $(wildcard kernel/js/*.js)
 # Keep in sync with tools/Harness.java and CompilerTest. javac's default string concatenation is
 # invokedynamic; inline makes it plain StringBuilder calls the compiler can handle.
 KERNEL_JAVAC  := javac --system none -XDstringConcat=inline
-COMPILER_SRCS := $(shell find compiler/src/main -name '*.java') compiler/build.gradle.kts
+COMPILER_SRCS := $(call rwildcard,compiler/src/main/,*.java) compiler/build.gradle.kts
 
 .PHONY: all compiler run debug test unit-test boot-test conformance conformance-gc panic-tests ktest shell-test js-test user-test c-test busybox-test disasm clean
 
 all: $(BUILD)/esp/boot/kernel.elf
 
-compiler: $(DUKEC)
+compiler: $(DUKEC_TARGET)
 
-$(DUKEC): $(COMPILER_SRCS)
+$(DUKEC_TARGET): $(COMPILER_SRCS)
 	./gradlew -q :compiler:installDist
 	touch $@
 
-$(BUILD)/jsgen.stamp: $(JS_SRCS) $(DUKEC)
+$(BUILD)/jsgen.stamp: $(JS_SRCS) $(DUKEC_TARGET)
 	rm -rf $(BUILD)/jsgen
 	$(JSC) --java $(BUILD)/jsgen $(JS_SRCS)
 	touch $@
 
 $(BUILD)/kclasses.stamp: $(KERNEL_SRCS) $(BUILD)/jsgen.stamp
 	rm -rf $(BUILD)/kclasses
-	$(KERNEL_JAVAC) --module-source-path java.base=kernel/src:$(BUILD)/jsgen -d $(BUILD)/kclasses \
-		$(KERNEL_SRCS) $$(find $(BUILD)/jsgen -name '*.java')
+	$(KERNEL_JAVAC) --module-source-path "java.base=kernel/src$(PATH_SEPARATOR)$(BUILD)/jsgen" -d $(BUILD)/kclasses \
+		$(KERNEL_SRCS) $(call rwildcard,$(BUILD)/jsgen/,*.java)
 	touch $@
 
-$(BUILD)/kernel.elf: $(DUKEC) $(BUILD)/kclasses.stamp
+$(BUILD)/kernel.elf: $(DUKEC_TARGET) $(BUILD)/kclasses.stamp
 	$(DUKEC) --classes $(BUILD)/kclasses --entry duke/kernel/Kernel.main --output $@ --map $(BUILD)/kernel.map
 
 $(BUILD)/limine/BOOTX64.EFI:
@@ -99,7 +110,7 @@ ktest: $(DUKEC) $(BUILD)/limine/BOOTX64.EFI
 	java tools/KernelTests.java
 
 shell-test: all
-	java tools/ShellTest.java
+	java tools/ShellTest.java $(SHELL_TEST_ARGS)
 
 # jsc programs against node, on Linux, the Java back end and Duke. Needs node, and the x86 back end
 # needs Docker unless this is x86-64 Linux; JS_BACKENDS=java,duke skips it.

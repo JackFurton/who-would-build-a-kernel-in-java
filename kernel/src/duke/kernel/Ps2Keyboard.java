@@ -23,9 +23,11 @@ public final class Ps2Keyboard {
 
     // Scan codes for extended keys
     private static final int SCAN_HOME   = 0x47;
+    private static final int SCAN_UP     = 0x48;
     private static final int SCAN_LEFT   = 0x4B;
     private static final int SCAN_RIGHT  = 0x4D;
     private static final int SCAN_END    = 0x4F;
+    private static final int SCAN_DOWN   = 0x50;
     private static final int SCAN_DELETE = 0x53;
 
     // Index is the make code; 0 means no character.
@@ -67,10 +69,12 @@ public final class Ps2Keyboard {
             }
             if (!released) {
                 int customKey = switch (key) {
+                    case SCAN_UP     -> Input.KEY_UP;
                     case SCAN_LEFT   -> Input.KEY_LEFT;
                     case SCAN_RIGHT  -> Input.KEY_RIGHT;
                     case SCAN_HOME   -> Input.KEY_HOME;
                     case SCAN_END    -> Input.KEY_END;
+                    case SCAN_DOWN   -> Input.KEY_DOWN;
                     case SCAN_DELETE -> Input.KEY_DELETE;
                     default          -> 0;
                 };
