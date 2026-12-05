@@ -168,13 +168,10 @@ jobs:
           echo "OS=$OS BASH=$BASH"
           which make mingw32-make git java || true
           make --version || true
-          printf 'all:\n\t@echo shell=$(SHELL) && ./gradlew --version | head -1\n' > /tmp/probe.mk
-          short=$(cygpath -s -m /usr/bin/sh.exe); echo "short=$short"
-          ls /c/msys64/usr/bin/make.exe || true
-          for s in "" sh.exe sh "$short" "$(cygpath -m /usr/bin/sh.exe)"; do
-            echo "--- SHELL=$s"; make -f /tmp/probe.mk ${s:+SHELL=$s} 2>&1 | head -3 || true
-          done
-          echo "--- msys make"; /c/msys64/usr/bin/make -f /tmp/probe.mk 2>&1 | head -3 || true
+          printf 'a:\n\t./gradlew --version -q\nb:\n\tsh ./gradlew --version -q\nc:\n\t./gradlew --version -q;\n' > /tmp/probe.mk
+          printf '.ONESHELL:\nd:\n\t./gradlew --version -q\n' > /tmp/one.mk
+          for t in a b c; do echo "--- $t"; make -f /tmp/probe.mk $t 2>&1 | grep -m2 . || true; done
+          echo "--- oneshell"; make -f /tmp/one.mk 2>&1 | grep -m2 . || true
 
       - name: Build the kernel
         run: make all
