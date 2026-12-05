@@ -80,6 +80,8 @@ public final class Serial {
                 int key = 0;
                 if (sequenceParameter == 0) {
                     switch (c) {
+                        case 'A': key = Input.KEY_UP; break;
+                        case 'B': key = Input.KEY_DOWN; break;
                         case 'D': key = Input.KEY_LEFT; break;
                         case 'C': key = Input.KEY_RIGHT; break;
                         case 'H': key = Input.KEY_HOME; break;

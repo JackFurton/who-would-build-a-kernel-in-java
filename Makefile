@@ -94,32 +94,32 @@ unit-test:
 boot-test: all
 	tools/boot-test.sh $(BUILD)/esp $(BUILD)/serial.log DUKE-BOOT-OK
 
-conformance: $(DUKEC) $(BUILD)/limine/BOOTX64.EFI
+conformance: $(DUKEC_TARGET) $(BUILD)/limine/BOOTX64.EFI
 	java tools/Conformance.java
 
 # The suite again with a collection every GC_STRESS allocations: missing stack-map slots show up
 # as wrong results or a GC panic.
 GC_STRESS ?= 1
-conformance-gc: $(DUKEC) $(BUILD)/limine/BOOTX64.EFI
+conformance-gc: $(DUKEC_TARGET) $(BUILD)/limine/BOOTX64.EFI
 	java tools/Conformance.java --gc-stress $(GC_STRESS)
 
-panic-tests: $(DUKEC) $(BUILD)/limine/BOOTX64.EFI
+panic-tests: $(DUKEC_TARGET) $(BUILD)/limine/BOOTX64.EFI
 	java tools/PanicTests.java
 
-ktest: $(DUKEC) $(BUILD)/limine/BOOTX64.EFI
+ktest: $(DUKEC_TARGET) $(BUILD)/limine/BOOTX64.EFI
 	java tools/KernelTests.java
 
 shell-test: all
-	java tools/ShellTest.java $(SHELL_TEST_ARGS)
+	java tools/ShellTest.java
 
 # jsc programs against node, on Linux, the Java back end and Duke. Needs node, and the x86 back end
 # needs Docker unless this is x86-64 Linux; JS_BACKENDS=java,duke skips it.
-js-test: $(DUKEC) all
+js-test: $(DUKEC_TARGET) all
 	java tools/JsTests.java
 
 # Java programs built with dukec --user, against HotSpot, on Linux and Duke. The Linux run needs
 # Docker unless this is x86-64 Linux; USER_BACKENDS=duke skips it.
-user-test: $(DUKEC) all
+user-test: $(DUKEC_TARGET) all
 	java tools/UserJavaTests.java
 
 # C programs built static against musl, Linux vs Duke. Needs musl-gcc on x86-64 Linux, or Docker.

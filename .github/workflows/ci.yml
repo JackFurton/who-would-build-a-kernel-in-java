@@ -145,6 +145,36 @@ jobs:
             compiler/build/test-results/test/*.xml
           if-no-files-found: ignore
 
+  # Only the build and unit tests: the suites that compare against Linux need Linux containers,
+  # and QEMU here has no acceleration. This keeps the Makefile's Windows half from rotting.
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Tools
+        run: |
+          echo "OS=$OS BASH=$BASH"
+          which make mingw32-make git java || true
+          make --version || true
+
+      - name: Build the kernel
+        run: make all
+
+      - name: Compiler unit tests
+        run: make unit-test
+
   metrics:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'

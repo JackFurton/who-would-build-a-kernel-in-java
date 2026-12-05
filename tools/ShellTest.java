@@ -99,13 +99,6 @@ public class ShellTest {
                         + clean(output.toString()).indent(4));
                 System.exit(1);
             }
-            if (args.length > 0 && args[0].equals("--history-only")) {
-                failures += historyTests(monitor);
-                stopQemu(qemu);
-                Files.writeString(OUT.resolve("serial.log"), output.toString());
-                System.out.println("shell-test: " + (checks - failures) + "/" + checks + " passed");
-                System.exit(failures == 0 ? 0 : 1);
-            }
             failures += check("serial", () -> type(serial, "echo hello over serial\n"), "hello over serial");
             failures += check("serial editing", () -> type(serial, "ecxx\u007f\u007fho fixed\n"), "fixed");
             failures += check("serial left arrow insert", () -> type(serial, "echo due\u001b[Dk\n"), "\nduke\n");
@@ -124,10 +117,18 @@ public class ShellTest {
                 Thread.sleep(50);
                 type(serial, "Dk\n");
             }, "\nduke\n");
+            failures += check("serial up arrow", () -> type(serial, "echo up again\n\u001b[A\n"),
+                    "up again\nduke> echo up again\nup again");
+            failures += check("serial down arrow restores draft", () -> type(serial,
+                    "echo dra\u001b[A\u001b[Bft\n"), "\ndraft\n");
             failures += check("unknown command", () -> type(serial, "frobnicate\n"), "unknown command: frobnicate (try help)");
             failures += check("ps/2 keyboard", () -> keys(monitor, "u p t i m e ret"), "up ");
             failures += check("ps/2 shift", () -> keys(monitor, "e c h o spc shift-d u k e shift-1 ret"), "Duke!");
-            failures += historyTests(monitor);
+            failures += check("ps/2 command history", () -> keys(monitor,
+                    "e c h o spc h i s t o r y spc 1 ret up ret"),
+                    "history 1\nduke> echo history 1\nhistory 1");
+            failures += check("ps/2 history restores draft", () -> keys(monitor,
+                    "e c h o spc d r a f t up down ret"), "\ndraft\n");
             failures += check("mem", () -> type(serial, "mem\n"), "frames: ");
             failures += check("threads", () -> type(serial, "threads\n"), "main: running");
             failures += check("pci host bridge", () -> type(serial, "pci\n"), "00:00.0 8086:29c0 class 06.00.00");
@@ -417,16 +418,6 @@ public class ShellTest {
 
     interface Action {
         void run() throws Exception;
-    }
-
-    static int historyTests(Path monitor) throws Exception {
-        int failures = 0;
-        failures += check("ps/2 command history", () -> keys(monitor,
-                "e c h o spc h i s t o r y spc 1 ret up ret"),
-                "history 1\nduke> echo history 1\nhistory 1");
-        failures += check("ps/2 history restores draft", () -> keys(monitor,
-                "e c h o spc d r a f t up down ret"), "\ndraft\n");
-        return failures;
     }
 
     /** Runs {@code action}, then waits for {@code expected} to appear after where output stood before. */
