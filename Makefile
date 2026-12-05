@@ -16,7 +16,9 @@ OVMF ?= $(firstword $(wildcard \
 export OVMF
 
 ifeq ($(OS),Windows_NT)
-SHELL := $(if $(BASH),$(BASH),sh)
+# Make looks a bare name up on PATH. Git Bash sets BASH to an msys path like /usr/bin/bash, which
+# it can't resolve, and it falls back to cmd.exe.
+SHELL := sh.exe
 DUKEC_TARGET := compiler/build/install/dukec/bin/dukec.bat
 DUKEC := compiler\build\install\dukec\bin\dukec.bat
 PATH_SEPARATOR := ;
