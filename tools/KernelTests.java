@@ -90,6 +90,12 @@ public class KernelTests {
             System.out.println("ktest failed: QEMU exit status " + status + (exited ? "" : " (timed out)"));
             System.exit(1);
         }
+        // qemu.sh exits 1 when it can't start QEMU, the same status a passing kernel gives.
+        if (!output.matches("(?s).*ktest: \\d+/\\d+ passed.*")) {
+            System.out.print(Files.readString(OUT.resolve("qemu.txt")));
+            System.out.println("ktest failed: the kernel never reported a result");
+            System.exit(1);
+        }
         if (!fsck(scratch)) {
             System.exit(1);
         }
@@ -97,17 +103,17 @@ public class KernelTests {
 
     /**
      * fsck.fat -n over what FatWriteTest wrote, natively if dosfstools is installed, else in
-     * Docker. With neither, it says so and passes, since the kernel's own read-back still ran.
+     * Docker. With neither (or Docker installed but not running), it says so and passes, since the kernel's own read-back still ran.
      */
     static boolean fsck(Path image) throws Exception {
         List<String> command;
         if (onPath("fsck.fat")) {
             command = List.of("fsck.fat", "-n", image.toString());
-        } else if (onPath("docker")) {
+        } else if (onPath("docker") && JsTests.run(List.of("docker", "info")).exit() == 0) {
             command = List.of("docker", "run", "-q", "--rm", "-v", image.getParent() + ":/d:ro", CTests.ALPINE,
                     "sh", "-c", "apk add -q dosfstools >/dev/null && fsck.fat -n /d/" + image.getFileName());
         } else {
-            System.out.println("ktest: no fsck.fat or docker, so the scratch disk wasn't checked");
+            System.out.println("ktest: no fsck.fat or running Docker, so the scratch disk wasn't checked");
             return true;
         }
         JsTests.Result result = JsTests.run(command);
