@@ -17,10 +17,10 @@
 <line x1="56" x2="650" y1="356" y2="356" stroke="#e1e0d9"/>
 <text x="56.0" y="374.0" fill="#898781" font-size="10" font-weight="400" text-anchor="start">Oct 3</text>
 <text x="650.0" y="374.0" fill="#898781" font-size="10" font-weight="400" text-anchor="end">Jan 4</text>
-<path d="M299.5,356.0 H299.5 V347.2 H306.1 V337.9 H311.4 V328.3 H317.6 V319.1 H328.5 V314.4 H388.4 V304.7 H452.9 V296.7 H457.8 V288.0 H457.8" fill="none" stroke="#2a78d6" stroke-width="3.5" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="288.0" y2="205.2" stroke="#2a78d6" stroke-width="3" stroke-dasharray="6 5"/>
+<path d="M299.5,356.0 H299.5 V347.2 H306.1 V337.9 H311.4 V328.3 H317.5 V319.1 H328.5 V314.4 H388.3 V304.7 H452.9 V296.7 H457.7 V288.0 H457.8" fill="none" stroke="#2a78d6" stroke-width="3.5" stroke-linejoin="round"/>
+<line x1="457.8" x2="650" y1="288.0" y2="205.4" stroke="#2a78d6" stroke-width="3" stroke-dasharray="6 5"/>
 <circle cx="457.8" cy="288.0" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<path d="M152.2,356.0 H152.2 V347.7 H155.1 V343.5 H238.5 V334.5 H260.2 V322.6 H292.6 V312.5 H317.6 V307.4 H360.8 V299.0 H401.1 V296.4 H440.2 V289.8 H457.8" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round"/>
+<path d="M152.2,356.0 H152.2 V347.7 H155.1 V343.5 H238.5 V334.5 H260.2 V322.6 H292.6 V312.5 H317.5 V307.4 H360.8 V299.0 H401.1 V296.4 H440.1 V289.8 H457.8" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round"/>
 <line x1="457.8" x2="650" y1="289.8" y2="248.1" stroke="#eb6834" stroke-width="2" stroke-dasharray="6 5"/>
 <circle cx="457.8" cy="289.8" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
 <path d="M328.5,356.0 H328.5 V345.6 H328.5 V333.5 H457.8" fill="none" stroke="#1baf7a" stroke-width="2" stroke-linejoin="round"/>
@@ -29,7 +29,7 @@
 <path d="M344.7,356.0 H344.7 V343.9 H360.8 V334.7 H457.8" fill="none" stroke="#7c5cd6" stroke-width="2" stroke-linejoin="round"/>
 <line x1="457.8" x2="650" y1="334.7" y2="298.6" stroke="#7c5cd6" stroke-width="2" stroke-dasharray="6 5"/>
 <circle cx="457.8" cy="334.7" r="4" fill="#7c5cd6" stroke="#fcfcfb" stroke-width="2"/>
-<path d="M248.6,356.0 H248.6 V345.2 H292.6 V335.8 H457.8" fill="none" stroke="#c2185b" stroke-width="2" stroke-linejoin="round"/>
+<path d="M248.5,356.0 H248.5 V345.2 H292.6 V335.8 H457.8" fill="none" stroke="#c2185b" stroke-width="2" stroke-linejoin="round"/>
 <line x1="457.8" x2="650" y1="335.8" y2="317.2" stroke="#c2185b" stroke-width="2" stroke-dasharray="6 5"/>
 <circle cx="457.8" cy="335.8" r="4" fill="#c2185b" stroke="#fcfcfb" stroke-width="2"/>
 <path d="M158.6,356.0 H158.6 V348.9 H167.7 V337.2 H457.8" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round"/>
@@ -53,7 +53,7 @@
 <path d="M117.5,356.0 H117.5 V346.6 H457.8" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round"/>
 <line x1="457.8" x2="650" y1="346.6" y2="341.3" stroke="#eb6834" stroke-width="2" stroke-dasharray="6 5"/>
 <circle cx="457.8" cy="346.6" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<path d="M225.6,356.0 H225.6 V347.4 H457.8" fill="none" stroke="#1baf7a" stroke-width="2" stroke-linejoin="round"/>
+<path d="M225.5,356.0 H225.5 V347.4 H457.8" fill="none" stroke="#1baf7a" stroke-width="2" stroke-linejoin="round"/>
 <line x1="457.8" x2="650" y1="347.4" y2="340.2" stroke="#1baf7a" stroke-width="2" stroke-dasharray="6 5"/>
 <circle cx="457.8" cy="347.4" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
 <path d="M62.4,356.0 H62.4 V347.5 H457.8" fill="none" stroke="#7c5cd6" stroke-width="2" stroke-linejoin="round"/>
@@ -74,8 +74,8 @@
 <path d="M184.5,356.0 H184.5 V351.6 H457.8" fill="none" stroke="#7c5cd6" stroke-width="2" stroke-linejoin="round"/>
 <line x1="457.8" x2="650" y1="351.6" y2="348.6" stroke="#7c5cd6" stroke-width="2" stroke-dasharray="6 5"/>
 <circle cx="457.8" cy="351.6" r="4" fill="#7c5cd6" stroke="#fcfcfb" stroke-width="2"/>
-<text x="660.0" y="206.2" fill="#d4a017" font-size="13" font-weight="700" text-anchor="start">♛ PUSHPAK-JAISWAL</text>
-<text x="660.0" y="220.2" fill="#52514e" font-size="10" font-weight="400" text-anchor="start">L5 → L6 · alpha</text>
+<text x="660.0" y="206.4" fill="#d4a017" font-size="13" font-weight="700" text-anchor="start">♛ PUSHPAK-JAISWAL</text>
+<text x="660.0" y="220.4" fill="#52514e" font-size="10" font-weight="400" text-anchor="start">L5 → L6 · alpha</text>
 <text x="660.0" y="249.1" fill="#eb6834" font-size="13" font-weight="700" text-anchor="start">Aaqibhafeez Khan</text>
 <text x="660.0" y="263.1" fill="#52514e" font-size="10" font-weight="400" text-anchor="start">L5 → L6</text>
 <text x="660.0" y="298.9" fill="#1baf7a" font-size="13" font-weight="700" text-anchor="start">jay23606</text>
