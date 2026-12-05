@@ -10,13 +10,16 @@ import duke.rt.Magic;
 public final class FramebufferConsole {
 
     public static final int FOREGROUND = 0x00C8C8C8;
+    private static final int[] CURSOR_PIXELS = new int[Font.WIDTH];
 
     private static long base;
     private static long pitch;
+    private static long cursorAddress;
     private static int columns;
     private static int rows;
     private static int column;
     private static int row;
+    private static boolean cursorDrawn;
 
     private FramebufferConsole() {
     }
@@ -48,12 +51,15 @@ public final class FramebufferConsole {
         Magic.fillMemory(base, 0, rows * Font.HEIGHT * pitch);
         column = 0;
         row = 0;
+        cursorDrawn = false;
+        drawCursor();
     }
 
     public static void write(int c) {
         if (base == 0) {
             return;
         }
+        eraseCursor();
         switch (c) {
             case '\n' -> newline();
             case '\r' -> column = 0;
@@ -62,13 +68,42 @@ public final class FramebufferConsole {
                     column--;
                 }
             }
+            case '\t' -> {
+                for (int cells = 8 - (column & 7); cells > 0; cells--) {
+                    if (++column >= columns) {
+                        newline();
+                    }
+                }
+            }
             default -> {
                 draw(c & 0xFF, column, row);
-                if (++column == columns) {
+                if (++column >= columns) {
                     newline();
                 }
             }
         }
+        drawCursor();
+    }
+
+    private static void drawCursor() {
+        cursorAddress = base + (long) row * Font.HEIGHT * pitch + (long) column * Font.WIDTH * 4
+                + (long) (Font.HEIGHT - 1) * pitch;
+        for (int x = 0; x < Font.WIDTH; x++) {
+            long pixel = cursorAddress + 4L * x;
+            CURSOR_PIXELS[x] = Magic.peekInt(pixel);
+            Magic.pokeInt(pixel, FOREGROUND);
+        }
+        cursorDrawn = true;
+    }
+
+    private static void eraseCursor() {
+        if (!cursorDrawn) {
+            return;
+        }
+        for (int x = 0; x < Font.WIDTH; x++) {
+            Magic.pokeInt(cursorAddress + 4L * x, CURSOR_PIXELS[x]);
+        }
+        cursorDrawn = false;
     }
 
     private static void newline() {

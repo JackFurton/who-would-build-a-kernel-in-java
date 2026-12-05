@@ -131,7 +131,7 @@ public final class Shell {
         }
         switch (words.get(0)) {
             case "help" -> {
-                Console.println("commands: help, uptime, mem, regions, gc, cpus, threads, pci, ls [path], cat <path>, hexdump <path>, run <path> [args] [| <path> [args]], ping <address>, nc <address> <port> [text], httpd [port], echo <text>, clear, panic");
+                Console.println("commands: help, uptime, mem, regions, gc, cpus, threads, pci, ls [path], cat <path>, hexdump <path>, run <path> [args] [| <path> [args]], ping [-c <count>] <address>, nc <address> <port> [text], httpd [port], echo <text>, clear, panic");
                 if (!Commands.names().isEmpty()) {
                     StringBuilder more = new StringBuilder("also:");
                     for (int i = 0; i < Commands.names().size(); i++) {
@@ -185,15 +185,25 @@ public final class Shell {
                 }
             }
             case "ping" -> {
-                Integer address = words.size() == 2 ? Ipv4.parse(words.get(1)) : null;
-                if (address == null) {
-                    Console.println("usage: ping <a.b.c.d>");
+                int count = 3;
+                Integer address = null;
+                if (words.size() == 2) {
+                    address = Ipv4.parse(words.get(1));
+                } else if (words.size() == 4 && words.get(1).equals("-c")) {
+                    count = positiveCount(words.get(2));
+                    if (count > 0) {
+                        address = Ipv4.parse(words.get(3));
+                    }
+                }
+
+                if (address == null || count == 0) {
+                    Console.println("usage: ping [-c <count>] <a.b.c.d>");
                 } else if (!Network.up() && !Ipv4.loopback(address)) {
                     Console.println("ping: no network device");
                 } else if (Network.address() == 0 && !Ipv4.loopback(address)) {
                     Console.println("ping: no address yet");
                 } else {
-                    Icmp.ping(address, 3);
+                    Icmp.ping(address, count);
                 }
             }
             case "nc" -> {
@@ -419,6 +429,16 @@ public final class Shell {
 
             line.append("  ").append(ascii.toString());
             Console.println(line.toString());
+        }
+    }
+
+    /** The count if word is a positive number, or 0. */
+    private static int positiveCount(String word) {
+        try {
+            int count = Integer.parseInt(word);
+            return count > 0 ? count : 0;
+        } catch (NumberFormatException e) {
+            return 0;
         }
     }
 
