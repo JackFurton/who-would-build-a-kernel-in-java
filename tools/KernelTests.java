@@ -53,7 +53,7 @@ public class KernelTests {
         try (java.net.DatagramSocket probe = new java.net.DatagramSocket(0, java.net.InetAddress.getLoopbackAddress())) {
             loopbackPort = probe.getLocalPort();
         }
-        List<String> command = new ArrayList<>(List.of("tools/qemu.sh", esp.toString(), "-serial", "file:" + serial,
+        List<String> command = new ArrayList<>(Harness.scriptCommand("tools/qemu.sh", Harness.ROOT.relativize(esp).toString(), "-serial", "file:" + serial,
                 "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
                 "-device", "pcie-root-port,id=rp0,chassis=1",
                 "-drive", "if=none,id=disk0,format=raw,file=" + disk,

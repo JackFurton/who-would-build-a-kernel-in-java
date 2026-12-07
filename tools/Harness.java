@@ -13,6 +13,7 @@ final class Harness {
 
     static final Path ROOT = Path.of("").toAbsolutePath();
     static final Path KERNEL_SOURCES = ROOT.resolve("kernel/src");
+    static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
 
     private Harness() {
     }
@@ -43,12 +44,26 @@ final class Harness {
     /** Runs dukec and lays the result out as a bootable ESP directory under {@code dir}. */
     static Path buildImage(Path classes, String entry, Path dir) throws Exception {
         Path elf = dir.resolve("kernel.elf");
-        run(dir.resolve("dukec.txt"), ROOT.resolve("compiler/build/install/dukec/bin/dukec").toString(),
+        String compiler = ROOT.resolve("compiler/build/install/dukec/bin/dukec" + (WINDOWS ? ".bat" : "")).toString();
+        run(dir.resolve("dukec.txt"), compiler,
                 "--classes", classes.toString(), "--entry", entry,
                 "--output", elf.toString(), "--map", dir.resolve("kernel.map").toString());
         Path esp = dir.resolve("esp");
-        run(null, "tools/make-esp.sh", esp.toString(), "build/limine/BOOTX64.EFI", "boot/limine.conf", elf.toString());
+        run(null, scriptCommand("tools/make-esp.sh", ROOT.relativize(esp).toString(), "build/limine/BOOTX64.EFI",
+            "boot/limine.conf", ROOT.relativize(elf).toString()).toArray(String[]::new));
         return esp;
+    }
+
+    static List<String> scriptCommand(String script, String... args) {
+        List<String> command = new ArrayList<>();
+        if (WINDOWS) {
+            command.add(System.getenv().getOrDefault("BASH", "bash"));
+        }
+        command.add(script);
+        for (String arg : args) {
+            command.add(WINDOWS ? arg.replace('\\', '/') : arg);
+        }
+        return command;
     }
 
     static void run(Path log, String... command) throws Exception {

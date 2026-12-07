@@ -8,6 +8,7 @@ import duke.js.rt.JsFunction;
 import duke.js.rt.JsObject;
 import duke.js.rt.Modules;
 import duke.kernel.mm.PhysicalMemory;
+import duke.kernel.time.Rtc;
 import duke.kernel.time.Timer;
 import duke.rt.Heap;
 
@@ -41,6 +42,7 @@ public final class JsHost {
         }));
         kernel.set("uptimeMs", Globals.function("uptimeMs", (callee, self, args) -> Long.valueOf(Timer.uptimeMillis())));
         kernel.set("ticks", Globals.function("ticks", (callee, self, args) -> Long.valueOf(Timer.ticks())));
+        kernel.set("dateTime", Globals.function("dateTime", (callee, self, args) -> Rtc.dateTime()));
         kernel.set("freeFrames", Globals.function("freeFrames", (callee, self, args) -> Long.valueOf(PhysicalMemory.freeFrames())));
         kernel.set("heapUsed", Globals.function("heapUsed", (callee, self, args) -> Long.valueOf(Heap.used())));
         kernel.set("heapCommitted", Globals.function("heapCommitted", (callee, self, args) -> Long.valueOf(Heap.committed())));

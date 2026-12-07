@@ -224,6 +224,7 @@ public class ShellTest {
             failures += check("ps/2 insert", () -> keys(monitor, "e c h o spc d u e left k ret"), "duke");
             failures += check("javascript command", () -> type(serial, "hello\n"),
                     "hello from JavaScript running in the Duke kernel");
+            failures += check("date starts with year 20", () -> type(serial, "date\n"), "\n20");
             failures += check("javascript arguments", () -> type(serial, "fib 20\n"), "fib(20) = 6765");
             failures += check("javascript objects", () -> type(serial, "meminfo\n"), "freeFrames:");
             failures += check("javascript under gc", () -> type(serial, "churn\n"),
@@ -235,7 +236,8 @@ public class ShellTest {
                     "collections: 9 distinct, the=3, object key, the/quick/brown");
             failures += check("javascript generators", () -> type(serial, "sequence\n"),
                     "sequence: 0,1,1,2,3,5,8,13,21,34 cleaned=true");
-            failures += check("help lists registered commands", () -> type(serial, "help\n"), "also: hello, fib, meminfo, churn, catches, collections, sequence");
+            failures += check("help lists registered commands", () -> type(serial, "help\n"),
+                    "also: hello, date, fib, meminfo, churn, catches, collections, sequence");
             failures += framebuffer(serial, monitor);
             failures += check("panic", () -> type(serial, "panic\n"), "PANIC: requested from the shell");
         } finally {
@@ -488,8 +490,17 @@ public class ShellTest {
     }
 
     static void type(OutputStream serial, String text) throws Exception {
-        serial.write(text.getBytes(StandardCharsets.ISO_8859_1));
-        serial.flush();
+        byte[] bytes = text.getBytes(StandardCharsets.ISO_8859_1);
+        if (Harness.WINDOWS) {
+            for (byte value : bytes) {
+                serial.write(value);
+                serial.flush();
+                Thread.sleep(1);
+            }
+        } else {
+            serial.write(bytes);
+            serial.flush();
+        }
     }
 
     /** Sends each space-separated QEMU key name through the human monitor's sendkey. */

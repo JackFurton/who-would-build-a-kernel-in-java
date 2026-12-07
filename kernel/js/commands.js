@@ -5,6 +5,10 @@ Kernel.command("hello", function () {
   console.log("hello from JavaScript running in the Duke kernel");
 });
 
+Kernel.command("date", function () {
+  console.log(Kernel.dateTime());
+});
+
 Kernel.command("fib", function (args) {
   var n = args.length > 0 ? parseInt(args[0]) : 10;
   var a = 0;
