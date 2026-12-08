@@ -165,6 +165,15 @@ final class FatWriteTest {
         return 0;
     }
 
+    private static String refusalMessage(Runnable r) {
+        try {
+            r.run();
+        } catch (Fat.Refused e) {
+            return e.getMessage();
+        }
+        return null;
+    }
+
     static void testMakesAndRemovesDirectories() {
         Fat fat = scratch();
         fat.mkdir("/made");
@@ -179,6 +188,8 @@ final class FatWriteTest {
         assertEquals(Fat.Refused.IS_DIRECTORY, refusal(() -> fat.remove("/made", false)), "unlink a directory");
         assertEquals(Fat.Refused.NOT_DIRECTORY, refusal(() -> fat.remove("/SCRATCH.TXT", true)), "rmdir a file");
         assertEquals(Fat.Refused.MISSING, refusal(() -> fat.remove("/nope.txt", false)), "unlink nothing");
+        assertEquals("/made: is a directory", refusalMessage(() -> fat.remove("/made", false)), "says why");
+        assertEquals("/SCRATCH.TXT: not a directory", refusalMessage(() -> fat.remove("/SCRATCH.TXT", true)), "says why");
         fat.remove("/made/deeper one/file.txt", false);
         fat.remove("/made/deeper one", true);
         assertEquals(0, countStartingWith(scratch().list("/made"), "deeper"), "gone");
@@ -213,6 +224,7 @@ final class FatWriteTest {
         assertEquals(Fat.Refused.MISSING, refusal(() -> fat.rename("/nope", "/x")), "nothing to move");
         assertEquals(Fat.Refused.IS_DIRECTORY, refusal(() -> fat.rename("/TARGET.TXT", "/to dir")), "a file over a directory");
         assertEquals(Fat.Refused.NOT_DIRECTORY, refusal(() -> fat.rename("/to dir", "/TARGET.TXT")), "a directory over a file");
+        assertEquals("/to dir: is a directory", refusalMessage(() -> fat.rename("/TARGET.TXT", "/to dir")), "says why");
     }
 
     static void testWritesFat16() {

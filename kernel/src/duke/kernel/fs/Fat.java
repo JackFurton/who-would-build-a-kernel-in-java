@@ -311,7 +311,8 @@ public final class Fat {
                 throw new Refused(Refused.MISSING, path + ": no such file or directory");
             }
             if (dir.directory(at) != directory) {
-                throw new Refused(directory ? Refused.NOT_DIRECTORY : Refused.IS_DIRECTORY, path);
+                throw new Refused(directory ? Refused.NOT_DIRECTORY : Refused.IS_DIRECTORY,
+                        path + (directory ? ": not a directory" : ": is a directory"));
             }
             long cluster = dir.cluster(at);
             if (directory && !emptyDirectory(cluster)) {
@@ -383,7 +384,8 @@ public final class Fat {
             }
             if (there >= 0 && !same) {
                 if (target.directory(there) != isDirectory) {
-                    throw new Refused(isDirectory ? Refused.NOT_DIRECTORY : Refused.IS_DIRECTORY, to);
+                    throw new Refused(isDirectory ? Refused.NOT_DIRECTORY : Refused.IS_DIRECTORY,
+                            to + (isDirectory ? ": not a directory" : ": is a directory"));
                 }
                 long replaced = target.cluster(there);
                 if (isDirectory && !emptyDirectory(replaced)) {
