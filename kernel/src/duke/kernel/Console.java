@@ -56,11 +56,15 @@ public final class Console {
     }
 
     private static long lock() {
+        // Interrupts off before reading the CPU. The call into SpinLock is a safepoint, so a thread
+        // could move to another CPU there, record the old one as the owner, and spin on its own lock.
+        long flags = Magic.flags();
+        Magic.disableInterrupts();
         int self = Magic.cpuIndex() + 1;
         if (LOCK[1] == self) {
             return NESTED;
         }
-        long flags = SpinLock.lockInterruptsOff(LOCK);
+        SpinLock.lock(LOCK);
         LOCK[1] = self;
         return flags;
     }
