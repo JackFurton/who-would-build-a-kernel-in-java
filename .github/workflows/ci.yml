@@ -163,6 +163,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Probe
+        run: |
+          printf 'public class P { public static void main(String[] a) throws Exception { for (String b : new String[] {System.getenv("BASH"), "bash"}) { try { System.out.println(b + " -> " + new String(new ProcessBuilder(b, "-c", "echo ran").redirectErrorStream(true).start().getInputStream().readAllBytes()).strip()); } catch (Exception e) { System.out.println(b + " -> " + e.getMessage()); } } } }' > /tmp/P.java
+          java /tmp/P.java
+
       - name: Build the kernel
         run: make all
 

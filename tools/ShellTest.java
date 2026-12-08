@@ -68,7 +68,7 @@ public class ShellTest {
         FatImage.writeSample(fat32);
         List<String> command = new ArrayList<>();
         if (System.getProperty("os.name").startsWith("Windows")) {
-            command.add(System.getenv().getOrDefault("BASH", "bash"));
+            command.add("bash");
         }
         command.addAll(List.of("tools/qemu.sh", ESP.toString(), "-serial", "stdio",
                 "-drive", "if=none,id=fat32,format=raw,snapshot=on,file=" + fat32,

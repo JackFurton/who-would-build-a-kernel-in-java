@@ -57,7 +57,7 @@ final class Harness {
     static List<String> scriptCommand(String script, String... args) {
         List<String> command = new ArrayList<>();
         if (WINDOWS) {
-            command.add(System.getenv().getOrDefault("BASH", "bash"));
+            command.add("bash");
         }
         command.add(script);
         for (String arg : args) {
