@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="400" viewBox="0 0 820 400" role="img" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
 <title>The external race</title>
-<desc>PUSHPAK-JAISWAL: L5, Senior Software Engineer, Standard Library, 128 merged, 0 in review. Aaqibhafeez Khan: L5, Senior Software Engineer, Device Drivers, 125 merged, 0 in review. amalsaidov: L4, Software Engineer II, Standard Library, 42 merged, 0 in review. giovannipajeu1: L4, Software Engineer II, Standard Library, 40 merged, 0 in review. Ashish Sharma: L4, Software Engineer II, Standard Library, 38 merged, 0 in review. Aryan_Gupta: L4, Software Engineer II, Device Drivers, 35 merged, 0 in review. Kethankumar99: L4, Software Engineer II, Device Drivers, 31 merged, 0 in review. jay23606: L3, Software Engineer, Device Drivers, 25 merged, 0 in review. Sanjay K: L3, Software Engineer, Standard Library, 21 merged, 0 in review. danielstack: L3, Software Engineer, Standard Library, 20 merged, 0 in review. PIYUSH BIPIN VARULE: L3, Software Engineer, Device Drivers, 19 merged, 0 in review. Aseel012: L3, Software Engineer, Standard Library, 18 merged, 0 in review. Sarthak Gupta: L3, Software Engineer, Standard Library, 16 merged, 0 in review. senthilkumar-r: L3, Software Engineer, Device Drivers, 16 merged, 0 in review. GalaktusSK: L3, Software Engineer, Standard Library, 15 merged, 0 in review. kelseyben10: L3, Software Engineer, Device Drivers, 15 merged, 0 in review. Ashish Gupta: L3, Software Engineer, Standard Library, 13 merged, 0 in review. jjinacio: L3, Software Engineer, Standard Library, 12 merged, 0 in review. !HuerteDev: L3, Software Engineer, Quality, 8 merged, 0 in review. </desc>
+<desc>PUSHPAK-JAISWAL: L6, Staff Engineer, Standard Library, 161 merged, 0 in review. Aaqibhafeez Khan: L5, Senior Software Engineer, Device Drivers, 125 merged, 0 in review. amalsaidov: L4, Software Engineer II, Standard Library, 42 merged, 0 in review. giovannipajeu1: L4, Software Engineer II, Standard Library, 40 merged, 0 in review. Ashish Sharma: L4, Software Engineer II, Standard Library, 38 merged, 0 in review. Aryan_Gupta: L4, Software Engineer II, Device Drivers, 35 merged, 0 in review. Kethankumar99: L4, Software Engineer II, Device Drivers, 31 merged, 0 in review. jay23606: L3, Software Engineer, Device Drivers, 25 merged, 0 in review. Sanjay K: L3, Software Engineer, Standard Library, 21 merged, 0 in review. danielstack: L3, Software Engineer, Standard Library, 20 merged, 0 in review. PIYUSH BIPIN VARULE: L3, Software Engineer, Device Drivers, 19 merged, 0 in review. Aseel012: L3, Software Engineer, Standard Library, 18 merged, 0 in review. Sarthak Gupta: L3, Software Engineer, Standard Library, 16 merged, 0 in review. senthilkumar-r: L3, Software Engineer, Device Drivers, 16 merged, 0 in review. GalaktusSK: L3, Software Engineer, Standard Library, 15 merged, 0 in review. kelseyben10: L3, Software Engineer, Device Drivers, 15 merged, 0 in review. Ashish Gupta: L3, Software Engineer, Standard Library, 13 merged, 0 in review. jjinacio: L3, Software Engineer, Standard Library, 12 merged, 0 in review. !HuerteDev: L3, Software Engineer, Quality, 8 merged, 0 in review. </desc>
 <rect x="0.0" y="0.0" width="820.0" height="400.0" rx="0" fill="#1a1a19"/>
 <text x="16.0" y="28.0" fill="#ffffff" font-size="18" font-weight="700" text-anchor="start">The external race</text>
 <text x="16.0" y="48.0" fill="#c3c2b7" font-size="12" font-weight="400" text-anchor="start">Everyone outside the founding team. Dashed: 30 days at today's pace, open PRs merged.</text>
@@ -12,104 +12,104 @@
 <text x="50.0" y="328.1" fill="#3987e5" font-size="10" font-weight="700" text-anchor="end">L5</text>
 <line x1="56" x2="650" y1="342.7" y2="342.7" stroke="#199e70" stroke-dasharray="2 4"/>
 <text x="50.0" y="346.7" fill="#199e70" font-size="10" font-weight="700" text-anchor="end">L4</text>
-<line x1="457.8" x2="457.8" y1="82" y2="356" stroke="#2c2c2a"/>
-<text x="457.8" y="78.0" fill="#898781" font-size="10" font-weight="400" text-anchor="middle">today</text>
+<line x1="462.5" x2="462.5" y1="82" y2="356" stroke="#2c2c2a"/>
+<text x="462.5" y="78.0" fill="#898781" font-size="10" font-weight="400" text-anchor="middle">today</text>
 <line x1="56" x2="650" y1="356" y2="356" stroke="#2c2c2a"/>
 <text x="56.0" y="374.0" fill="#898781" font-size="10" font-weight="400" text-anchor="start">Oct 3</text>
-<text x="650.0" y="374.0" fill="#898781" font-size="10" font-weight="400" text-anchor="end">Jan 4</text>
-<path d="M299.5,356.0 H299.5 V347.2 H306.1 V337.9 H311.4 V328.3 H317.5 V319.1 H328.5 V314.4 H388.3 V304.7 H452.9 V296.7 H457.7 V288.0 H457.8" fill="none" stroke="#3987e5" stroke-width="3.5" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="288.0" y2="205.4" stroke="#3987e5" stroke-width="3" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="288.0" r="5" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
-<path d="M152.2,356.0 H152.2 V347.7 H155.1 V343.5 H238.5 V334.5 H260.2 V322.6 H292.6 V312.5 H317.5 V307.4 H360.8 V299.0 H401.1 V296.4 H440.1 V289.8 H457.8" fill="none" stroke="#d95926" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="289.8" y2="248.1" stroke="#d95926" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="289.8" r="4" fill="#d95926" stroke="#1a1a19" stroke-width="2"/>
-<path d="M328.5,356.0 H328.5 V345.6 H328.5 V333.5 H457.8" fill="none" stroke="#199e70" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="333.5" y2="300.2" stroke="#199e70" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="333.5" r="4" fill="#199e70" stroke="#1a1a19" stroke-width="2"/>
-<path d="M344.7,356.0 H344.7 V343.9 H360.8 V334.7 H457.8" fill="none" stroke="#9a7ef0" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="334.7" y2="298.6" stroke="#9a7ef0" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="334.7" r="4" fill="#9a7ef0" stroke="#1a1a19" stroke-width="2"/>
-<path d="M248.5,356.0 H248.5 V345.2 H292.6 V335.8 H457.8" fill="none" stroke="#e0457f" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="335.8" y2="317.2" stroke="#e0457f" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="335.8" r="4" fill="#e0457f" stroke="#1a1a19" stroke-width="2"/>
-<path d="M158.6,356.0 H158.6 V348.9 H167.7 V337.2 H457.8" fill="none" stroke="#3987e5" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="337.2" y2="325.1" stroke="#3987e5" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="337.2" r="4" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
-<path d="M66.9,356.0 H66.9 V339.6 H457.8" fill="none" stroke="#d95926" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="339.6" y2="331.6" stroke="#d95926" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="339.6" r="4" fill="#d95926" stroke="#1a1a19" stroke-width="2"/>
-<path d="M401.1,356.0 H401.1 V342.8 H457.8" fill="none" stroke="#199e70" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="342.8" y2="297.9" stroke="#199e70" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="342.8" r="4" fill="#199e70" stroke="#1a1a19" stroke-width="2"/>
-<path d="M181.5,356.0 H181.5 V344.7 H457.8" fill="none" stroke="#9a7ef0" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="344.7" y2="336.9" stroke="#9a7ef0" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="344.7" r="4" fill="#9a7ef0" stroke="#1a1a19" stroke-width="2"/>
-<path d="M116.3,356.0 H116.3 V345.6 H457.8" fill="none" stroke="#e0457f" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="345.6" y2="339.8" stroke="#e0457f" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="345.6" r="4" fill="#e0457f" stroke="#1a1a19" stroke-width="2"/>
-<path d="M118.4,356.0 H118.4 V345.9 H457.8" fill="none" stroke="#3987e5" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="345.9" y2="340.2" stroke="#3987e5" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="345.9" r="4" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
-<path d="M117.5,356.0 H117.5 V346.6 H457.8" fill="none" stroke="#d95926" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="346.6" y2="341.3" stroke="#d95926" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="346.6" r="4" fill="#d95926" stroke="#1a1a19" stroke-width="2"/>
-<path d="M225.5,356.0 H225.5 V347.4 H457.8" fill="none" stroke="#199e70" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="347.4" y2="340.2" stroke="#199e70" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="347.4" r="4" fill="#199e70" stroke="#1a1a19" stroke-width="2"/>
-<path d="M62.4,356.0 H62.4 V347.5 H457.8" fill="none" stroke="#9a7ef0" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="347.5" y2="343.4" stroke="#9a7ef0" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="347.5" r="4" fill="#9a7ef0" stroke="#1a1a19" stroke-width="2"/>
-<path d="M73.7,356.0 H73.7 V347.8 H457.8" fill="none" stroke="#e0457f" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="347.8" y2="343.7" stroke="#e0457f" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="347.8" r="4" fill="#e0457f" stroke="#1a1a19" stroke-width="2"/>
-<path d="M118.4,356.0 H118.4 V348.2 H457.8" fill="none" stroke="#3987e5" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="348.2" y2="343.9" stroke="#3987e5" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="348.2" r="4" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
-<path d="M130.1,356.0 H130.1 V349.0 H457.8" fill="none" stroke="#d95926" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="349.0" y2="344.8" stroke="#d95926" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="349.0" r="4" fill="#d95926" stroke="#1a1a19" stroke-width="2"/>
-<path d="M273.0,356.0 H273.0 V349.8 H457.8" fill="none" stroke="#199e70" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="349.8" y2="343.4" stroke="#199e70" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="349.8" r="4" fill="#199e70" stroke="#1a1a19" stroke-width="2"/>
-<path d="M184.5,356.0 H184.5 V351.6 H457.8" fill="none" stroke="#9a7ef0" stroke-width="2" stroke-linejoin="round"/>
-<line x1="457.8" x2="650" y1="351.6" y2="348.6" stroke="#9a7ef0" stroke-width="2" stroke-dasharray="6 5"/>
-<circle cx="457.8" cy="351.6" r="4" fill="#9a7ef0" stroke="#1a1a19" stroke-width="2"/>
-<text x="660.0" y="206.4" fill="#f0c040" font-size="13" font-weight="700" text-anchor="start">♛ PUSHPAK-JAISWAL</text>
-<text x="660.0" y="220.4" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L5 → L6 · alpha</text>
-<text x="660.0" y="249.1" fill="#d95926" font-size="13" font-weight="700" text-anchor="start">Aaqibhafeez Khan</text>
-<text x="660.0" y="263.1" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L5 → L6</text>
-<text x="660.0" y="298.9" fill="#199e70" font-size="13" font-weight="700" text-anchor="start">jay23606</text>
-<text x="660.0" y="312.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L5</text>
-<text x="660.0" y="328.9" fill="#9a7ef0" font-size="13" font-weight="700" text-anchor="start">giovannipajeu1</text>
-<text x="660.0" y="342.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L4 → L5</text>
-<text x="660.0" y="358.9" fill="#199e70" font-size="13" font-weight="700" text-anchor="start">amalsaidov</text>
-<text x="660.0" y="372.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L4 → L5</text>
-<text x="660.0" y="388.9" fill="#e0457f" font-size="13" font-weight="700" text-anchor="start">Ashish Sharma</text>
-<text x="660.0" y="402.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L4 → L5</text>
-<text x="660.0" y="418.9" fill="#3987e5" font-size="13" font-weight="700" text-anchor="start">Aryan_Gupta</text>
-<text x="660.0" y="432.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L4 → L4</text>
-<text x="660.0" y="448.9" fill="#d95926" font-size="13" font-weight="700" text-anchor="start">Kethankumar99</text>
-<text x="660.0" y="462.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L4 → L4</text>
-<text x="660.0" y="478.9" fill="#9a7ef0" font-size="13" font-weight="700" text-anchor="start">Sanjay K</text>
-<text x="660.0" y="492.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L4</text>
-<text x="660.0" y="508.9" fill="#e0457f" font-size="13" font-weight="700" text-anchor="start">danielstack</text>
-<text x="660.0" y="522.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L4</text>
-<text x="660.0" y="538.9" fill="#3987e5" font-size="13" font-weight="700" text-anchor="start">PIYUSH BIPIN VARULE</text>
-<text x="660.0" y="552.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L4</text>
-<text x="660.0" y="568.9" fill="#199e70" font-size="13" font-weight="700" text-anchor="start">Sarthak Gupta</text>
-<text x="660.0" y="582.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L4</text>
-<text x="660.0" y="598.9" fill="#d95926" font-size="13" font-weight="700" text-anchor="start">Aseel012</text>
-<text x="660.0" y="612.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L4</text>
-<text x="660.0" y="628.9" fill="#9a7ef0" font-size="13" font-weight="700" text-anchor="start">senthilkumar-r</text>
-<text x="660.0" y="642.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
-<text x="660.0" y="658.9" fill="#199e70" font-size="13" font-weight="700" text-anchor="start">jjinacio</text>
-<text x="660.0" y="672.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
-<text x="660.0" y="688.9" fill="#e0457f" font-size="13" font-weight="700" text-anchor="start">GalaktusSK</text>
-<text x="660.0" y="702.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
-<text x="660.0" y="718.9" fill="#3987e5" font-size="13" font-weight="700" text-anchor="start">kelseyben10</text>
-<text x="660.0" y="732.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
-<text x="660.0" y="748.9" fill="#d95926" font-size="13" font-weight="700" text-anchor="start">Ashish Gupta</text>
-<text x="660.0" y="762.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
-<text x="660.0" y="778.9" fill="#9a7ef0" font-size="13" font-weight="700" text-anchor="start">!HuerteDev</text>
-<text x="660.0" y="792.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
+<text x="650.0" y="374.0" fill="#898781" font-size="10" font-weight="400" text-anchor="end">Jan 7</text>
+<path d="M293.5,356.0 H293.5 V347.2 H300.0 V337.9 H305.1 V328.3 H311.1 V319.1 H321.8 V314.4 H380.2 V304.7 H443.2 V296.7 H447.9 V288.0 H462.5 V270.6 H462.5" fill="none" stroke="#3987e5" stroke-width="3.5" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="270.6" y2="175.9" stroke="#3987e5" stroke-width="3" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="270.6" r="5" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
+<path d="M149.9,356.0 H149.9 V347.7 H152.6 V343.5 H234.0 V334.5 H255.2 V322.6 H286.8 V312.5 H311.1 V307.4 H353.3 V299.0 H392.6 V296.4 H430.7 V289.8 H462.5" fill="none" stroke="#d95926" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="289.8" y2="250.0" stroke="#d95926" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="289.8" r="4" fill="#d95926" stroke="#1a1a19" stroke-width="2"/>
+<path d="M321.8,356.0 H321.8 V345.6 H321.8 V333.5 H462.5" fill="none" stroke="#199e70" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="333.5" y2="303.6" stroke="#199e70" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="333.5" r="4" fill="#199e70" stroke="#1a1a19" stroke-width="2"/>
+<path d="M337.6,356.0 H337.6 V343.9 H353.3 V334.7 H462.5" fill="none" stroke="#9a7ef0" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="334.7" y2="302.8" stroke="#9a7ef0" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="334.7" r="4" fill="#9a7ef0" stroke="#1a1a19" stroke-width="2"/>
+<path d="M243.8,356.0 H243.8 V345.2 H286.8 V335.8 H462.5" fill="none" stroke="#e0457f" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="335.8" y2="318.4" stroke="#e0457f" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="335.8" r="4" fill="#e0457f" stroke="#1a1a19" stroke-width="2"/>
+<path d="M156.1,356.0 H156.1 V348.9 H164.9 V337.2 H462.5" fill="none" stroke="#3987e5" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="337.2" y2="325.7" stroke="#3987e5" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="337.2" r="4" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
+<path d="M66.6,356.0 H66.6 V339.6 H462.5" fill="none" stroke="#d95926" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="339.6" y2="331.9" stroke="#d95926" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="339.6" r="4" fill="#d95926" stroke="#1a1a19" stroke-width="2"/>
+<path d="M392.6,356.0 H392.6 V342.8 H462.5" fill="none" stroke="#199e70" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="342.8" y2="307.2" stroke="#199e70" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="342.8" r="4" fill="#199e70" stroke="#1a1a19" stroke-width="2"/>
+<path d="M178.4,356.0 H178.4 V344.7 H462.5" fill="none" stroke="#9a7ef0" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="344.7" y2="337.3" stroke="#9a7ef0" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="344.7" r="4" fill="#9a7ef0" stroke="#1a1a19" stroke-width="2"/>
+<path d="M114.8,356.0 H114.8 V345.6 H462.5" fill="none" stroke="#e0457f" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="345.6" y2="340.0" stroke="#e0457f" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="345.6" r="4" fill="#e0457f" stroke="#1a1a19" stroke-width="2"/>
+<path d="M116.9,356.0 H116.9 V345.9 H462.5" fill="none" stroke="#3987e5" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="345.9" y2="340.5" stroke="#3987e5" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="345.9" r="4" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
+<path d="M116.0,356.0 H116.0 V346.6 H462.5" fill="none" stroke="#d95926" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="346.6" y2="341.5" stroke="#d95926" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="346.6" r="4" fill="#d95926" stroke="#1a1a19" stroke-width="2"/>
+<path d="M221.4,356.0 H221.4 V347.4 H462.5" fill="none" stroke="#199e70" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="347.4" y2="340.7" stroke="#199e70" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="347.4" r="4" fill="#199e70" stroke="#1a1a19" stroke-width="2"/>
+<path d="M62.2,356.0 H62.2 V347.5 H462.5" fill="none" stroke="#9a7ef0" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="347.5" y2="343.6" stroke="#9a7ef0" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="347.5" r="4" fill="#9a7ef0" stroke="#1a1a19" stroke-width="2"/>
+<path d="M73.2,356.0 H73.2 V347.8 H462.5" fill="none" stroke="#e0457f" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="347.8" y2="343.8" stroke="#e0457f" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="347.8" r="4" fill="#e0457f" stroke="#1a1a19" stroke-width="2"/>
+<path d="M116.8,356.0 H116.8 V348.2 H462.5" fill="none" stroke="#3987e5" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="348.2" y2="344.0" stroke="#3987e5" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="348.2" r="4" fill="#3987e5" stroke="#1a1a19" stroke-width="2"/>
+<path d="M128.3,356.0 H128.3 V349.0 H462.5" fill="none" stroke="#d95926" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="349.0" y2="345.0" stroke="#d95926" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="349.0" r="4" fill="#d95926" stroke="#1a1a19" stroke-width="2"/>
+<path d="M267.7,356.0 H267.7 V349.8 H462.5" fill="none" stroke="#199e70" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="349.8" y2="343.9" stroke="#199e70" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="349.8" r="4" fill="#199e70" stroke="#1a1a19" stroke-width="2"/>
+<path d="M181.4,356.0 H181.4 V351.6 H462.5" fill="none" stroke="#9a7ef0" stroke-width="2" stroke-linejoin="round"/>
+<line x1="462.5" x2="650" y1="351.6" y2="348.7" stroke="#9a7ef0" stroke-width="2" stroke-dasharray="6 5"/>
+<circle cx="462.5" cy="351.6" r="4" fill="#9a7ef0" stroke="#1a1a19" stroke-width="2"/>
+<text x="660.0" y="176.9" fill="#f0c040" font-size="13" font-weight="700" text-anchor="start">♛ PUSHPAK-JAISWAL</text>
+<text x="660.0" y="190.9" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L6 → L6 · alpha</text>
+<text x="660.0" y="251.0" fill="#d95926" font-size="13" font-weight="700" text-anchor="start">Aaqibhafeez Khan</text>
+<text x="660.0" y="265.0" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L5 → L6</text>
+<text x="660.0" y="303.8" fill="#9a7ef0" font-size="13" font-weight="700" text-anchor="start">giovannipajeu1</text>
+<text x="660.0" y="317.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L4 → L5</text>
+<text x="660.0" y="333.8" fill="#199e70" font-size="13" font-weight="700" text-anchor="start">amalsaidov</text>
+<text x="660.0" y="347.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L4 → L5</text>
+<text x="660.0" y="363.8" fill="#199e70" font-size="13" font-weight="700" text-anchor="start">jay23606</text>
+<text x="660.0" y="377.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L5</text>
+<text x="660.0" y="393.8" fill="#e0457f" font-size="13" font-weight="700" text-anchor="start">Ashish Sharma</text>
+<text x="660.0" y="407.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L4 → L5</text>
+<text x="660.0" y="423.8" fill="#3987e5" font-size="13" font-weight="700" text-anchor="start">Aryan_Gupta</text>
+<text x="660.0" y="437.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L4 → L4</text>
+<text x="660.0" y="453.8" fill="#d95926" font-size="13" font-weight="700" text-anchor="start">Kethankumar99</text>
+<text x="660.0" y="467.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L4 → L4</text>
+<text x="660.0" y="483.8" fill="#9a7ef0" font-size="13" font-weight="700" text-anchor="start">Sanjay K</text>
+<text x="660.0" y="497.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L4</text>
+<text x="660.0" y="513.8" fill="#e0457f" font-size="13" font-weight="700" text-anchor="start">danielstack</text>
+<text x="660.0" y="527.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L4</text>
+<text x="660.0" y="543.8" fill="#3987e5" font-size="13" font-weight="700" text-anchor="start">PIYUSH BIPIN VARULE</text>
+<text x="660.0" y="557.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L4</text>
+<text x="660.0" y="573.8" fill="#199e70" font-size="13" font-weight="700" text-anchor="start">Sarthak Gupta</text>
+<text x="660.0" y="587.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L4</text>
+<text x="660.0" y="603.8" fill="#d95926" font-size="13" font-weight="700" text-anchor="start">Aseel012</text>
+<text x="660.0" y="617.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L4</text>
+<text x="660.0" y="633.8" fill="#9a7ef0" font-size="13" font-weight="700" text-anchor="start">senthilkumar-r</text>
+<text x="660.0" y="647.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
+<text x="660.0" y="663.8" fill="#e0457f" font-size="13" font-weight="700" text-anchor="start">GalaktusSK</text>
+<text x="660.0" y="677.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
+<text x="660.0" y="693.8" fill="#199e70" font-size="13" font-weight="700" text-anchor="start">jjinacio</text>
+<text x="660.0" y="707.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
+<text x="660.0" y="723.8" fill="#3987e5" font-size="13" font-weight="700" text-anchor="start">kelseyben10</text>
+<text x="660.0" y="737.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
+<text x="660.0" y="753.8" fill="#d95926" font-size="13" font-weight="700" text-anchor="start">Ashish Gupta</text>
+<text x="660.0" y="767.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
+<text x="660.0" y="783.8" fill="#9a7ef0" font-size="13" font-weight="700" text-anchor="start">!HuerteDev</text>
+<text x="660.0" y="797.8" fill="#c3c2b7" font-size="10" font-weight="400" text-anchor="start">L3 → L3</text>
 </svg>
