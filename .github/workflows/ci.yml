@@ -78,15 +78,6 @@ jobs:
       - name: Compiler unit tests
         run: make unit-test
 
-      - name: KVM survey (temporary)
-        run: |
-          for t in boot-test conformance conformance-gc panic-tests ktest shell-test user-test c-test; do
-            s=$(date +%s)
-            if timeout 300 make $t > build/survey-$t.txt 2>&1; then r=pass; else r=FAIL; fi
-            echo "$t $r $(( $(date +%s) - s ))s"
-            tail -4 build/survey-$t.txt | sed "s/^/    /"
-          done
-
       - name: JavaScript compiler (jsc vs node, on Linux, the JVM and Duke)
         run: make js-test
 
@@ -105,8 +96,11 @@ jobs:
       - name: Panic tests (runtime checks fail loudly)
         run: make panic-tests
 
+      # TCG on purpose: SmpTest leans on its timing (#358), and it keeps one suite on the emulator.
       - name: Kernel tests (inside the booted kernel)
         run: make ktest
+        env:
+          QEMU_ACCEL: tcg
 
       - name: Shell over serial and PS/2
         run: make shell-test
