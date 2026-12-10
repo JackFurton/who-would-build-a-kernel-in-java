@@ -204,7 +204,10 @@ public class JsTests {
                 int from = ShellTest.output.length();
                 ShellTest.type(qemu.getOutputStream(), line + "\n");
                 if (!awaitPrompt(from)) {
-                    results.add(new Result("timed out:\n" + ShellTest.clean(ShellTest.output.substring(from)) + postmortem.report(), -1));
+                    // The diff below shows only a few lines of this, so print it whole.
+                    String report = postmortem.report();
+                    System.out.println(line + " hung the kernel:\n" + report);
+                    results.add(new Result("timed out:\n" + ShellTest.clean(ShellTest.output.substring(from)) + report, -1));
                     break;
                 }
                 // The shell echoes each key with a cursor redraw, so skip the whole command line.
