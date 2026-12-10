@@ -78,6 +78,15 @@ jobs:
       - name: Compiler unit tests
         run: make unit-test
 
+      - name: KVM survey (temporary)
+        run: |
+          for t in boot-test conformance conformance-gc panic-tests ktest shell-test user-test c-test; do
+            s=$(date +%s)
+            if timeout 300 make $t > build/survey-$t.txt 2>&1; then r=pass; else r=FAIL; fi
+            echo "$t $r $(( $(date +%s) - s ))s"
+            tail -4 build/survey-$t.txt | sed "s/^/    /"
+          done
+
       - name: JavaScript compiler (jsc vs node, on Linux, the JVM and Duke)
         run: make js-test
 
