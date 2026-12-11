@@ -66,7 +66,8 @@ jobs:
           done
           exit 1
 
-      # Ubuntu runners have /dev/kvm but only root can open it.
+      # Ubuntu runners have /dev/kvm but only root can open it. Intel hosts only: on the AMD ones
+      # conformance and shell-test take 4-5x as long under KVM as on TCG (#364).
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -74,7 +75,11 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           grep -m1 "model name" /proc/cpuinfo
           ls -l /dev/kvm || true
-          if [ -w /dev/kvm ]; then echo QEMU_ACCEL=kvm >> "$GITHUB_ENV"; else echo "no usable /dev/kvm, staying on TCG"; fi
+          if [ -w /dev/kvm ] && grep -q GenuineIntel /proc/cpuinfo; then
+            echo QEMU_ACCEL=kvm >> "$GITHUB_ENV"
+          else
+            echo "staying on TCG"
+          fi
 
       - name: Compiler unit tests
         run: make unit-test
@@ -97,7 +102,7 @@ jobs:
       - name: Panic tests (runtime checks fail loudly)
         run: make panic-tests
 
-      # TCG on purpose: SmpTest leans on its timing (#358), and it keeps one suite on the emulator.
+      # TCG on purpose: SmpTest leans on its timing (#365), and it keeps one suite on the emulator.
       - name: Kernel tests (inside the booted kernel)
         run: make ktest
         env:

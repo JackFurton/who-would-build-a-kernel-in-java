@@ -11,7 +11,6 @@ shift
 exec qemu-system-x86_64 \
     -M q35 -m 256M -smp 4 \
     -accel "${QEMU_ACCEL:-tcg}" \
-    $([ "${QEMU_ACCEL:-}" = kvm ] && echo -action shutdown=pause) \
     -display none -no-reboot \
     -drive if=pflash,format=raw,readonly=on,file="$OVMF" \
     -drive format=raw,snapshot=on,file=fat:"$esp" \
