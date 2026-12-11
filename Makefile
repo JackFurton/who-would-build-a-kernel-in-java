@@ -101,8 +101,10 @@ conformance: $(DUKEC_TARGET) $(BUILD)/limine/BOOTX64.EFI
 # The suite again with a collection every GC_STRESS allocations: missing stack-map slots show up
 # as wrong results or a GC panic.
 GC_STRESS ?= 1
+# The GC-stress run is the suite's slowest by far, so it boots this many kernels at once.
+CONFORMANCE_SHARDS ?= 4
 conformance-gc: $(DUKEC_TARGET) $(BUILD)/limine/BOOTX64.EFI
-	java tools/Conformance.java --gc-stress $(GC_STRESS)
+	java tools/Conformance.java --gc-stress $(GC_STRESS) --shards $(CONFORMANCE_SHARDS)
 
 panic-tests: $(DUKEC_TARGET) $(BUILD)/limine/BOOTX64.EFI
 	java tools/PanicTests.java

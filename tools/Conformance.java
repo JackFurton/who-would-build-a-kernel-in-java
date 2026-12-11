@@ -11,6 +11,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,10 +34,16 @@ public class Conformance {
 
     /** {@code --gc-stress N} collects every N allocations while the suite runs. */
     static int gcStress;
+    /** {@code --shards N} splits the tests across N kernels, booted at once. */
+    static int shards = 1;
 
     public static void main(String[] args) throws Exception {
-        if (args.length == 2 && args[0].equals("--gc-stress")) {
-            gcStress = Integer.parseInt(args[1]);
+        for (int i = 0; i + 1 < args.length; i += 2) {
+            switch (args[i]) {
+                case "--gc-stress" -> gcStress = Integer.parseInt(args[i + 1]);
+                case "--shards" -> shards = Integer.parseInt(args[i + 1]);
+                default -> throw new IllegalArgumentException("unknown option " + args[i]);
+            }
         }
         Harness.deleteRecursively(OUT);
         List<Path> testSources = Harness.javaFiles(TESTS);
@@ -63,18 +72,47 @@ public class Conformance {
             }
         }
 
+        // Dealt round-robin, so each shard gets a share of every test class's slow methods.
         Path gen = OUT.resolve("gen");
-        writeMain(gen, tests);
+        List<String> names = new ArrayList<>(tests.keySet());
+        int count = Math.max(1, Math.min(shards, names.size()));
+        List<String> mains = new ArrayList<>();
+        for (int s = 0; s < count; s++) {
+            Map<String, Method> share = new LinkedHashMap<>();
+            for (int i = s; i < names.size(); i += count) {
+                share.put(names.get(i), tests.get(names.get(i)));
+            }
+            String main = count == 1 ? "Main" : "Main" + s;
+            writeMain(gen, share, main);
+            mains.add(main);
+        }
 
+        // One javac for every shard; dukec then compiles what each Main reaches.
         Path kernelClasses = OUT.resolve("kclasses");
         Harness.compileKernel(kernelClasses, List.of(TESTS, gen));
-        Path esp = Harness.buildImage(kernelClasses, PACKAGE.replace('.', '/') + "/Main.main", OUT);
-        Path serial = OUT.resolve("serial.log");
-        // The GC-stress run takes about 150 s on a fast CI runner and over twice that on a slow one.
-        int boot = Harness.runStatus(OUT.resolve("boot.txt"), "tools/boot-test.sh", esp.toString(),
-                serial.toString(), DONE, "600");
-
-        Map<String, String> actual = parse(serial);
+        List<Path> dirs = new ArrayList<>();
+        List<Future<Integer>> boots = new ArrayList<>();
+        ExecutorService pool = Executors.newFixedThreadPool(count);
+        for (String main : mains) {
+            Path dir = count == 1 ? OUT : OUT.resolve(main.toLowerCase());
+            Files.createDirectories(dir);
+            dirs.add(dir);
+            boots.add(pool.submit(() -> {
+                Path esp = Harness.buildImage(kernelClasses, PACKAGE.replace('.', '/') + "/" + main + ".main", dir);
+                // The whole GC-stress run took 150 s on a fast CI runner and over twice that on a slow one.
+                return Harness.runStatus(dir.resolve("boot.txt"), "tools/boot-test.sh", esp.toString(),
+                        dir.resolve("serial.log").toString(), DONE, "600");
+            }));
+        }
+        pool.shutdown();
+        Map<String, String> actual = new LinkedHashMap<>();
+        List<Path> failedBoots = new ArrayList<>();
+        for (int s = 0; s < count; s++) {
+            if (boots.get(s).get() != 0) {
+                failedBoots.add(dirs.get(s));
+            }
+            actual.putAll(parse(dirs.get(s).resolve("serial.log")));
+        }
         List<String> failures = new ArrayList<>();
         for (Map.Entry<String, String> e : expected.entrySet()) {
             String got = actual.get(e.getKey());
@@ -87,14 +125,14 @@ public class Conformance {
 
         int passed = expected.size() - failures.size();
         failures.forEach(f -> System.out.println("FAIL " + f));
-        if (boot != 0) {
-            System.out.println(Files.readString(OUT.resolve("boot.txt")));
+        for (Path dir : failedBoots) {
+            System.out.println(Files.readString(dir.resolve("boot.txt")));
         }
-        String summary = "conformance" + (gcStress > 0 ? " (GC every " + gcStress + " allocations)" : "") + ": "
-                + passed + "/" + expected.size() + " passed";
+        String summary = "conformance" + (gcStress > 0 ? " (GC every " + gcStress + " allocations)" : "")
+                + (count > 1 ? " in " + count + " shards" : "") + ": " + passed + "/" + expected.size() + " passed";
         System.out.println(summary);
         writeStepSummary(summary, failures);
-        System.exit(failures.isEmpty() && boot == 0 ? 0 : 1);
+        System.exit(failures.isEmpty() && failedBoots.isEmpty() ? 0 : 1);
     }
 
     static String normalize(Object value) {
@@ -113,12 +151,12 @@ public class Conformance {
         };
     }
 
-    static void writeMain(Path gen, Map<String, Method> tests) throws IOException {
+    static void writeMain(Path gen, Map<String, Method> tests, String className) throws IOException {
         StringBuilder src = new StringBuilder();
         src.append("package ").append(PACKAGE).append(";\n\n");
         src.append("import duke.kernel.Console;\nimport duke.kernel.Kernel;\n\n");
         // Full bring-up, so the suite runs on the real memory system (paging, growable heap).
-        src.append("final class Main {\n    static void main() throws Exception {\n        Kernel.init();\n");
+        src.append("final class ").append(className).append(" {\n    static void main() throws Exception {\n        Kernel.init();\n");
         if (gcStress > 0) {
             src.append("        duke.rt.Heap.stress(").append(gcStress).append(");\n");
         }
@@ -140,7 +178,7 @@ public class Conformance {
         src.append("        Console.println(\"gc: \" + duke.rt.Heap.collections() + \" collections, timer: \"\n"
                 + "                + duke.kernel.time.Timer.ticks() + \" interrupts taken\");\n");
         src.append("        Console.println(\"").append(DONE).append("\");\n    }\n}\n");
-        Path file = gen.resolve(PACKAGE.replace('.', '/')).resolve("Main.java");
+        Path file = gen.resolve(PACKAGE.replace('.', '/')).resolve(className + ".java");
         Files.createDirectories(file.getParent());
         Files.writeString(file, src);
     }

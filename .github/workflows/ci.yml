@@ -147,6 +147,9 @@ jobs:
             build/conformance/serial.log
             build/conformance/serial.qemu.log
             build/conformance/boot.txt
+            build/conformance/main*/serial.log
+            build/conformance/main*/serial.qemu.log
+            build/conformance/main*/boot.txt
             build/panics/*/serial.log
             build/panics/*/qemu.log
             build/ktest/serial.log
