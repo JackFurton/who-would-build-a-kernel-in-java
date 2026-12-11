@@ -82,6 +82,12 @@ final class Postmortem {
                 if (last != null) {
                     Map<Integer, Long> rbps = registers(last, RBP);
                     for (Map.Entry<Integer, Long> e : registers(last, RIP).entrySet()) {
+                        long rip = e.getValue();
+                        if (Long.compareUnsigned(rip, symbols.textStart()) < 0 || Long.compareUnsigned(rip, symbols.textEnd()) >= 0) {
+                            // Outside the kernel, so no symbols to go by: the registers are all there is.
+                            out.append("  CPU ").append(e.getKey()).append(" registers:\n")
+                                    .append(cpuRegisters(last, e.getKey()).indent(4));
+                        }
                         List<Long> callers = callers(e.getKey(), rbps.getOrDefault(e.getKey(), 0L), symbols);
                         if (!callers.isEmpty()) {
                             out.append("  CPU ").append(e.getKey()).append(" called from:\n");
@@ -105,19 +111,12 @@ final class Postmortem {
         return out.toString();
     }
 
-    /** {@code info registers -a}, or null once QEMU has gone. */
+    /** {@code info registers -a}, or null once QEMU has gone. Up to the prompt: under KVM each vCPU answers in its own time. */
     String sample() {
         try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
             channel.connect(UnixDomainSocketAddress.of(monitor));
-            channel.write(ByteBuffer.wrap("info registers -a\n".getBytes(StandardCharsets.US_ASCII)));
-            Thread.sleep(500);
-            channel.configureBlocking(false);
-            StringBuilder answer = new StringBuilder();
-            ByteBuffer buffer = ByteBuffer.allocate(1 << 16);
-            for (int n; (n = channel.read(buffer)) > 0; buffer.clear()) {
-                answer.append(new String(buffer.array(), 0, n, StandardCharsets.US_ASCII));
-            }
-            return answer.toString();
+            command(channel, "");
+            return command(channel, "info registers -a");
         } catch (Exception e) {
             return null;
         }
@@ -172,6 +171,16 @@ final class Postmortem {
             }
         }
         return answer.toString();
+    }
+
+    /** One CPU's block of {@code info registers -a}. */
+    static String cpuRegisters(String text, int cpu) {
+        int start = text.indexOf("CPU#" + cpu);
+        if (start < 0) {
+            return "";
+        }
+        int end = text.indexOf("CPU#", start + 4);
+        return text.substring(start, end < 0 ? text.length() : end).strip();
     }
 
     /** Each CPU's RIP in {@code info registers -a}. */
