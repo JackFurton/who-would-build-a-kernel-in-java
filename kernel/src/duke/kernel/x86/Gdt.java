@@ -14,8 +14,12 @@ public final class Gdt {
     public static final int KERNEL_CODE = 0x08;
     public static final int KERNEL_DATA = 0x10;
     public static final int TSS = 0x18;
-    /** For STAR: sysret loads ss from here + 8 and cs from + 16. */
-    public static final int USER_BASE = 0x28;
+    /**
+     * For STAR: sysret loads ss from here + 8 and cs from + 16. RPL 3 because AMD's sysret takes
+     * the ss selector as it is (Intel's and QEMU's emulator force it to 3), and an iretq to ring 3
+     * with an RPL 0 ss faults.
+     */
+    public static final int USER_BASE = 0x2B;
     /** Ring 3 selectors with RPL 3; Compiler.USER_DATA and USER_CODE must match. */
     public static final int USER_DATA = 0x33;
     public static final int USER_CODE = 0x3B;
