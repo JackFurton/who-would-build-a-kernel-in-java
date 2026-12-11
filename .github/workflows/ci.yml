@@ -122,8 +122,20 @@ jobs:
         with:
           name: ci-build-${{ github.sha }}
 
-      - name: Restore compiler launcher permissions
-        run: chmod +x compiler/build/install/dukec/bin/dukec
+      - name: Verify prepared build inputs
+        run: |
+          test -f build/limine/BOOTX64.EFI
+          test -f build/jsgen.stamp
+          test -f build/kclasses.stamp
+          test -f build/kernel.elf
+          test -f build/esp/boot/kernel.elf
+          chmod +x compiler/build/install/dukec/bin/dukec
+          # Checkout source mtimes can be newer than artifacts from the prepare job.
+          touch compiler/build/install/dukec/bin/dukec
+          touch build/jsgen.stamp
+          touch build/kclasses.stamp
+          touch build/kernel.elf
+          touch build/esp/boot/kernel.elf
 
       - name: Install QEMU and OVMF
         timeout-minutes: 15
