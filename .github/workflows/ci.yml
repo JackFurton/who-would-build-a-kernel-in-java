@@ -31,7 +31,7 @@ jobs:
       - name: No trailing whitespace or blank lines at end of file
         run: git diff --check HEAD^1 HEAD
 
-  build:
+  prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -44,13 +44,105 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Build compiler and kernel
+        run: make all
+
+      - name: Upload build inputs
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-build-${{ github.sha }}
+          path: |
+            build/**
+            compiler/build/install/dukec/**
+          if-no-files-found: error
+
+      - name: Upload kernel for metrics
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel-${{ github.sha }}
+          path: |
+            build/kernel.elf
+            build/kernel.map
+          if-no-files-found: error
+
+  unit-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Compiler unit tests
+        run: make unit-test
+
+      - name: Upload unit test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-results-${{ github.sha }}
+          path: |
+            compiler/build/reports/tests/
+            compiler/build/test-results/test/*.xml
+          if-no-files-found: ignore
+
+  suites:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    name: Suite (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - js-test
+          - boot-test
+          - conformance
+          - conformance-gc
+          - panic-tests
+          - ktest
+          - shell-test
+          - user-test
+          - c-test
+          - busybox-test
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-build-${{ github.sha }}
+
+      - name: Verify prepared build inputs
+        run: |
+          test -f build/limine/BOOTX64.EFI
+          test -f build/jsgen.stamp
+          test -f build/kclasses.stamp
+          test -f build/kernel.elf
+          test -f build/esp/boot/kernel.elf
+          test -f compiler/build/install/dukec/bin/dukec
+          test -f compiler/build/install/dukec/bin/jsc
+          chmod +x compiler/build/install/dukec/bin/dukec compiler/build/install/dukec/bin/jsc
+          # Checkout source mtimes can be newer than artifacts from the prepare job.
+          touch compiler/build/install/dukec/bin/dukec
+          touch build/jsgen.stamp
+          touch build/kclasses.stamp
+          touch build/kernel.elf
+          touch build/esp/boot/kernel.elf
+
       - name: Install QEMU and OVMF
         timeout-minutes: 15
         run: |
-          # The runners' apt mirror has stopped resolving for half an hour at a time, and one
-          # attempt can sit on DNS timeouts for 20 minutes. So the network steps get two minutes
-          # each, and the install, which needs no network, has no limit of its own: killing dpkg
-          # partway would leave packages half configured.
+          # Keep network timeouts bounded; apt installation itself is allowed to finish cleanly.
           packages="qemu-system-x86 ovmf dosfstools"
           for attempt in 1 2 3; do
             if timeout 120 sudo apt-get update \
@@ -59,16 +151,14 @@ jobs:
               exit 0
             fi
             getent hosts azure.archive.ubuntu.com archive.ubuntu.com github.com || true
-            # Every pocket goes through this list. kernel.org's copy is off Canonical's DNS,
-            # which is what has failed so far.
             echo http://mirrors.edge.kernel.org/ubuntu/ | sudo tee /etc/apt/apt-mirrors.txt
             [ "$attempt" = 3 ] || sleep 60
           done
           exit 1
 
-      # Ubuntu runners have /dev/kvm but only root can open it. Intel hosts only: on the AMD ones
-      # conformance and shell-test take 4-5x as long under KVM as on TCG (#364).
+      # On AMD runners KVM is slower than TCG for conformance and shell-test (#364).
       - name: Enable KVM
+        if: matrix.target != 'ktest'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -81,45 +171,9 @@ jobs:
             echo "staying on TCG"
           fi
 
-      - name: Compiler unit tests
-        run: make unit-test
-
-      - name: JavaScript compiler (jsc vs node, on Linux, the JVM and Duke)
-        run: make js-test
-
-      - name: Boot test
-        run: make boot-test
-
-      - name: Record the boot environment
-        run: tools/boot-env.sh | tee build-env.txt >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Conformance (HotSpot vs Duke)
-        run: make conformance
-
-      - name: Conformance with a GC at every allocation
-        run: make conformance-gc
-
-      - name: Panic tests (runtime checks fail loudly)
-        run: make panic-tests
-
-      # TCG on purpose: SmpTest leans on its timing (#365), and it keeps one suite on the emulator.
-      - name: Kernel tests (inside the booted kernel)
-        run: make ktest
-        env:
-          QEMU_ACCEL: tcg
-
-      - name: Shell over serial and PS/2
-        run: make shell-test
-
-      - name: Java programs in ring 3 (HotSpot vs Linux and Duke)
-        run: make user-test
-
-      - name: C programs in ring 3 (musl, Linux vs Duke)
-        run: make c-test
-
-      # busybox.net goes down now and then. A recipe that doesn't match the binary rebuilds it,
-      # so an older cache is still safe and saves the download.
+      # busybox.net goes down now and then; an older cache is still safe and saves the download.
       - name: Cache busybox
+        if: matrix.target == 'busybox-test'
         uses: actions/cache@v6
         with:
           path: |
@@ -129,39 +183,53 @@ jobs:
           key: busybox-${{ hashFiles('tools/BusyboxTest.java', 'tools/CTests.java') }}
           restore-keys: busybox-
 
-      - name: Busybox in ring 3 (built from source, Linux vs Duke)
-        run: make busybox-test
+      - name: Run ${{ matrix.target }}
+        if: matrix.target != 'ktest'
+        run: make ${{ matrix.target }}
 
-      - name: Upload kernel and logs
+      - name: Run ktest on TCG
+        if: matrix.target == 'ktest'
+        run: make ktest
+        env:
+          QEMU_ACCEL: tcg
+
+      - name: Record the boot environment
+        if: matrix.target == 'boot-test'
+        run: tools/boot-env.sh | tee build-env.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload suite diagnostics
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: kernel-${{ github.sha }}
+          name: suite-logs-${{ matrix.target }}-${{ github.sha }}
           path: |
-            build/kernel.elf
-            build/kernel.map
-            build/serial.log
-            build/serial.qemu.log
+            build/*.log
+            build/**/*.log
+            build/**/*.txt
             build/shell-test/
             build-env.txt
-            build/conformance/serial.log
-            build/conformance/serial.qemu.log
-            build/conformance/boot.txt
-            build/panics/*/serial.log
-            build/panics/*/qemu.log
-            build/ktest/serial.log
-            build/ktest/qemu.log
-            build/user-tests/duke/serial.log
-            build/user-tests/duke/qemu.log
-            build/c-tests/duke/serial.log
-            build/c-tests/duke/qemu.log
-            build/busybox/duke/serial.log
-            build/busybox/duke/qemu.log
-            build/js-tests/duke/serial.log
-            build/js-tests/duke/qemu.log
-            compiler/build/reports/tests/
-            compiler/build/test-results/test/*.xml
           if-no-files-found: ignore
+
+  build:
+    needs: [prepare, unit-test, suites]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every build and suite job to pass
+        env:
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          UNIT_TEST_RESULT: ${{ needs.unit-test.result }}
+          SUITES_RESULT: ${{ needs.suites.result }}
+        run: |
+          if [ "$PREPARE_RESULT" = success ] \
+              && [ "$UNIT_TEST_RESULT" = success ] \
+              && [ "$SUITES_RESULT" = success ]; then
+            echo "All required CI jobs passed."
+          else
+            echo "CI jobs failed or were cancelled: prepare=$PREPARE_RESULT unit-test=$UNIT_TEST_RESULT suites=$SUITES_RESULT"
+            exit 1
+          fi
 
   # Only the build and unit tests: the suites that compare against Linux need Linux containers,
   # and QEMU here has no acceleration. This keeps the Makefile's Windows half from rotting.
@@ -212,6 +280,13 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: kernel-${{ github.sha }}
+          path: build
+
+      - name: Fetch compiler unit test results
+        uses: actions/download-artifact@v8
+        with:
+          name: unit-test-results-${{ github.sha }}
+          path: compiler/build
 
       - name: Record metrics
         run: tools/record-metrics.sh
