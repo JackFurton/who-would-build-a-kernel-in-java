@@ -12,6 +12,10 @@ public final class KernelAddressSpace {
 
     private static PageTable table;
     private static boolean noExecute;
+    private static boolean patSupported;
+
+    private static final int IA32_PAT = 0x277;
+    private static final long PAT_WC = 0x01;
 
     private KernelAddressSpace() {
     }
@@ -44,8 +48,19 @@ public final class KernelAddressSpace {
         return noExecute;
     }
 
+    /** Programs PAT entry 1 (PWT=1, PCD=0, PAT=0) to write-combining on this CPU for the framebuffer. */
+    public static void initPatOnThisCpu() {
+        if (!patSupported) {
+            return;
+        }
+        long pat = Magic.readMsr(IA32_PAT);
+        Magic.writeMsr(IA32_PAT, (pat & ~(0xFFL << 8)) | (PAT_WC << 8));
+    }
+
     public static void activate() {
         noExecute = cpuSupportsNoExecute();
+        patSupported = cpuSupportsPat();
+        initPatOnThisCpu();
         long nx = noExecute ? PageTable.NO_EXECUTE : 0;
         PageTable t = new PageTable();
 
@@ -65,8 +80,11 @@ public final class KernelAddressSpace {
             long base = Limine.memoryMapBase(i) & -PhysicalMemory.PAGE_SIZE;
             long end = (Limine.memoryMapBase(i) + Limine.memoryMapLength(i) + PhysicalMemory.PAGE_SIZE - 1)
                     & -PhysicalMemory.PAGE_SIZE;
-            // Uncached for now: it's device memory to the CPU. Write-combining needs the PAT (#18).
-            long caching = type == Limine.MEMMAP_FRAMEBUFFER ? PageTable.CACHE_DISABLE | PageTable.WRITE_THROUGH : 0;
+            // Write-combining via PAT entry 1 (PWT=1, PCD=0): works identically on 4 KiB and 2 MiB
+            // pages, and avoids uncacheable VRAM accesses on hardware and AMD nested KVM.
+            long caching = type == Limine.MEMMAP_FRAMEBUFFER
+                    ? (patSupported ? PageTable.WRITE_THROUGH : PageTable.CACHE_DISABLE | PageTable.WRITE_THROUGH)
+                    : 0;
             t.mapRange(hhdm + base, base, end - base, PageTable.WRITABLE | nx | caching);
         }
         // Process tables copy the higher half's PML4 entries once (PageTable.sharingHigherHalf).
@@ -101,5 +119,13 @@ public final class KernelAddressSpace {
         }
         Magic.cpuid(0x80000001, 0, out);
         return (regs[3] & (1 << 20)) != 0;
+    }
+
+    /** CPUID 1, EDX bit 16. */
+    private static boolean cpuSupportsPat() {
+        int[] regs = new int[4];
+        long out = Magic.addressOf(regs) + 16;
+        Magic.cpuid(1, 0, out);
+        return (regs[3] & (1 << 16)) != 0;
     }
 }

@@ -11,6 +11,7 @@ public final class Serial {
     private static final int COM1 = 0x3F8;
     private static final int LINE_STATUS = COM1 + 5;
     private static final int TX_EMPTY = 0x20;
+    private static final int TX_FIFO_SIZE = 16;
     private static final int NORMAL = 0;
     private static final int ESCAPE = 1;
     private static final int CSI = 2;
@@ -106,5 +107,35 @@ public final class Serial {
             Magic.pause();
         }
         Magic.outb(COM1, b);
+    }
+
+    /**
+     * Writes {@code s} (turning {@code \n} into {@code \r\n}), polling line status once per 16-byte
+     * FIFO burst instead of once per byte.
+     */
+    public static void writeText(String s, boolean trailingNewline) {
+        int budget = 0;
+        for (int i = 0; i < s.length(); i++) {
+            int c = s.charAt(i);
+            if (c == '\n') {
+                budget = writeFifo('\r', budget);
+            }
+            budget = writeFifo(c, budget);
+        }
+        if (trailingNewline) {
+            budget = writeFifo('\r', budget);
+            writeFifo('\n', budget);
+        }
+    }
+
+    private static int writeFifo(int b, int budget) {
+        if (budget == 0) {
+            while ((Magic.inb(LINE_STATUS) & TX_EMPTY) == 0) {
+                Magic.pause();
+            }
+            budget = TX_FIFO_SIZE;
+        }
+        Magic.outb(COM1, b);
+        return budget - 1;
     }
 }

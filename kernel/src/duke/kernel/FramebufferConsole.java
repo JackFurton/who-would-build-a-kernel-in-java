@@ -10,16 +10,19 @@ import duke.rt.Magic;
 public final class FramebufferConsole {
 
     public static final int FOREGROUND = 0x00C8C8C8;
-    private static final int[] CURSOR_PIXELS = new int[Font.WIDTH];
 
     private static long base;
     private static long pitch;
     private static long cursorAddress;
+    private static int cursorRow;
+    private static int cursorColumn;
     private static int columns;
     private static int rows;
     private static int column;
     private static int row;
     private static boolean cursorDrawn;
+    // Mirror of what's drawn on screen so scrolling and cursor updates never read from VRAM.
+    private static byte[] cells;
 
     private FramebufferConsole() {
     }
@@ -32,6 +35,7 @@ public final class FramebufferConsole {
         columns = (int) (Limine.framebufferWidth() / Font.WIDTH);
         rows = (int) (Limine.framebufferHeight() / Font.HEIGHT);
         base = Limine.framebufferAddress();
+        cells = new byte[rows * columns];
         clear();
         return true;
     }
@@ -48,6 +52,9 @@ public final class FramebufferConsole {
         if (base == 0) {
             return;
         }
+        for (int i = 0; i < cells.length; i++) {
+            cells[i] = 0;
+        }
         Magic.fillMemory(base, 0, rows * Font.HEIGHT * pitch);
         column = 0;
         row = 0;
@@ -60,6 +67,25 @@ public final class FramebufferConsole {
             return;
         }
         eraseCursor();
+        put(c);
+        drawCursor();
+    }
+
+    public static void write(String s, boolean trailingNewline) {
+        if (base == 0) {
+            return;
+        }
+        eraseCursor();
+        for (int i = 0; i < s.length(); i++) {
+            put(s.charAt(i));
+        }
+        if (trailingNewline) {
+            put('\n');
+        }
+        drawCursor();
+    }
+
+    private static void put(int c) {
         switch (c) {
             case '\n' -> newline();
             case '\r' -> column = 0;
@@ -69,29 +95,34 @@ public final class FramebufferConsole {
                 }
             }
             case '\t' -> {
-                for (int cells = 8 - (column & 7); cells > 0; cells--) {
+                for (int spaces = 8 - (column & 7); spaces > 0; spaces--) {
                     if (++column >= columns) {
                         newline();
                     }
                 }
             }
             default -> {
-                draw(c & 0xFF, column, row);
+                int code = c & 0xFF;
+                byte stored = code == ' ' ? 0 : (byte) code;
+                int index = row * columns + column;
+                if (cells[index] != stored) {
+                    cells[index] = stored;
+                    draw(stored & 0xFF, column, row);
+                }
                 if (++column >= columns) {
                     newline();
                 }
             }
         }
-        drawCursor();
     }
 
     private static void drawCursor() {
+        cursorRow = row;
+        cursorColumn = column;
         cursorAddress = base + (long) row * Font.HEIGHT * pitch + (long) column * Font.WIDTH * 4
                 + (long) (Font.HEIGHT - 1) * pitch;
         for (int x = 0; x < Font.WIDTH; x++) {
-            long pixel = cursorAddress + 4L * x;
-            CURSOR_PIXELS[x] = Magic.peekInt(pixel);
-            Magic.pokeInt(pixel, FOREGROUND);
+            Magic.pokeInt(cursorAddress + 4L * x, FOREGROUND);
         }
         cursorDrawn = true;
     }
@@ -100,8 +131,10 @@ public final class FramebufferConsole {
         if (!cursorDrawn) {
             return;
         }
+        int c = cells[cursorRow * columns + cursorColumn] & 0xFF;
+        int bits = Font.GLYPHS.charAt(c * Font.HEIGHT + (Font.HEIGHT - 1));
         for (int x = 0; x < Font.WIDTH; x++) {
-            Magic.pokeInt(cursorAddress + 4L * x, CURSOR_PIXELS[x]);
+            Magic.pokeInt(cursorAddress + 4L * x, (bits & (0x80 >> x)) != 0 ? FOREGROUND : 0);
         }
         cursorDrawn = false;
     }
@@ -109,9 +142,17 @@ public final class FramebufferConsole {
     private static void newline() {
         column = 0;
         if (++row == rows) {
-            long rowBytes = Font.HEIGHT * pitch;
-            Magic.copyMemory(base, base + rowBytes, (rows - 1) * rowBytes);
-            Magic.fillMemory(base + (rows - 1) * rowBytes, 0, rowBytes);
+            for (int y = 0; y < rows; y++) {
+                int rowStart = y * columns;
+                boolean last = y == rows - 1;
+                for (int x = 0; x < columns; x++) {
+                    byte next = last ? 0 : cells[rowStart + columns + x];
+                    if (cells[rowStart + x] != next) {
+                        cells[rowStart + x] = next;
+                        draw(next & 0xFF, x, y);
+                    }
+                }
+            }
             row = rows - 1;
         }
     }

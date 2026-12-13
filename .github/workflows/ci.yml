@@ -156,7 +156,6 @@ jobs:
           done
           exit 1
 
-      # On AMD runners KVM is slower than TCG for conformance and shell-test (#364).
       - name: Enable KVM
         if: matrix.target != 'ktest'
         run: |
@@ -165,7 +164,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           grep -m1 "model name" /proc/cpuinfo
           ls -l /dev/kvm || true
-          if [ -w /dev/kvm ] && grep -q GenuineIntel /proc/cpuinfo; then
+          if [ -w /dev/kvm ]; then
             echo QEMU_ACCEL=kvm >> "$GITHUB_ENV"
           else
             echo "staying on TCG"

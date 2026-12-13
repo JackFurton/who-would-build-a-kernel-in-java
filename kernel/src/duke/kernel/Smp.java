@@ -118,6 +118,7 @@ public final class Smp {
         Magic.resetStackLimit();
         Gdt.install(Magic.peekLong(Magic.cpuBlock() + GDT));
         Idt.loadOnThisCpu();
+        KernelAddressSpace.initPatOnThisCpu();
         UserMode.initOnThisCpu();
         LocalApic.enableOnThisCpu();
         Timer.startOnThisCpu();

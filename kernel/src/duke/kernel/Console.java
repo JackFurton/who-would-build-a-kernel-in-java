@@ -29,9 +29,8 @@ public final class Console {
             s = "null";
         }
         long flags = lock();
-        for (int i = 0; i < s.length(); i++) {
-            put(s.charAt(i));
-        }
+        Serial.writeText(s, false);
+        FramebufferConsole.write(s, false);
         unlock(flags);
     }
 
@@ -41,9 +40,12 @@ public final class Console {
     }
 
     public static void println(String s) {
+        if (s == null) {
+            s = "null";
+        }
         long flags = lock();
-        print(s);
-        put('\n');
+        Serial.writeText(s, true);
+        FramebufferConsole.write(s, true);
         unlock(flags);
     }
 
