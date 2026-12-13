@@ -24,6 +24,8 @@ public final class Network {
     static final int ETHERNET_HEADER = 14;
     static final int TYPE_IPV4 = 0x0800;
     static final int TYPE_ARP = 0x0806;
+    // Cap one poll so frames generated while handling input can't hold LOCK and starve Tcp.tick().
+    private static final int MAX_POLL_FRAMES = 64;
 
     private static final Object LOCK = new Object();
     // Taken last, after LOCK and TCP's.
@@ -135,7 +137,11 @@ public final class Network {
                     Ipv4.input(0, frame, true);
                 }
             }
-            for (byte[] frame = nic == null ? null : nic.receive(); frame != null; frame = nic.receive()) {
+            for (int i = 0; i < MAX_POLL_FRAMES && nic != null; i++) {
+                byte[] frame = nic.receive();
+                if (frame == null) {
+                    break;
+                }
                 any = true;
                 if (frame.length < ETHERNET_HEADER) {
                     continue;

@@ -19,25 +19,32 @@ final class TcpTest {
 
     static void testAConnectionToItselfMovesAMegabyteEachWay() throws InterruptedException {
         awaitAddress();
-        transfer(Network.address(), 7001, 1 << 20, 0);
+        transfer(Network.address(), 7001, 1 << 20, 0, 0);
+    }
+
+    // Both sides fill each other's full window over the loopback NIC before either reads, forcing
+    // pure ACKs at the right edge of the window with tail segments dropped on the TX ring (#327).
+    static void testFullWindowEachWayOverNic() throws InterruptedException {
+        awaitAddress();
+        transfer(Network.address(), 7010, 128 << 10, 0, 50);
     }
 
     // Every seventh segment never leaves, data, acknowledgments, SYNs and FINs alike.
     static void testLostSegmentsAreSentAgain() throws InterruptedException {
         awaitAddress();
-        transfer(Network.address(), 7002, 256 << 10, 7);
+        transfer(Network.address(), 7002, 256 << 10, 7, 0);
     }
 
     static void testLoopbackMovesAMegabyteEachWay() throws InterruptedException {
-        transfer(Ipv4.address(127, 0, 0, 1), 7005, 1 << 20, 0);
+        transfer(Ipv4.address(127, 0, 0, 1), 7005, 1 << 20, 0, 0);
     }
 
     static void testLoopbackLosesSegmentsToo() throws InterruptedException {
-        transfer(Ipv4.address(127, 0, 0, 1), 7006, 64 << 10, 7);
+        transfer(Ipv4.address(127, 0, 0, 1), 7006, 64 << 10, 7, 0);
     }
 
     static void testAllOf127IsLoopback() throws InterruptedException {
-        transfer(Ipv4.address(127, 1, 2, 3), 7007, 4096, 0);
+        transfer(Ipv4.address(127, 1, 2, 3), 7007, 4096, 0, 0);
     }
 
     static void testNobodyListeningOnLoopbackRefusesTheConnection() {
@@ -85,7 +92,8 @@ final class TcpTest {
     }
 
     // Each end sends size bytes and closes, while reading the other's until it closes too.
-    private static void transfer(int address, int port, int size, int dropEvery) throws InterruptedException {
+    private static void transfer(int address, int port, int size, int dropEvery, int readDelayMillis)
+            throws InterruptedException {
         Tcp.Listener listener = Tcp.listen(port);
         assertTrue(listener != null, "listen");
         Tcp.dropEvery(dropEvery);
@@ -93,14 +101,14 @@ final class TcpTest {
             String[] server = new String[1];
             Thread serverThread = new Thread(() -> {
                 Tcp.Connection accepted = listener.accept();
-                server[0] = accepted == null ? "accept failed" : exchange(accepted, size, 1, 2);
+                server[0] = accepted == null ? "accept failed" : exchange(accepted, size, 1, 2, readDelayMillis);
             });
             serverThread.start();
             Tcp.Connection client = new Tcp.Connection();
             int connected = client.connect(address, port);
             assertEquals(0, connected, "connect: " + Tcp.describe(connected));
             assertEquals(port, client.remotePort(), "remote port");
-            String result = exchange(client, size, 2, 1);
+            String result = exchange(client, size, 2, 1, readDelayMillis);
             serverThread.join();
             assertEquals("ok", result, "client end");
             assertEquals("ok", server[0], "server end");
@@ -111,7 +119,7 @@ final class TcpTest {
     }
 
     // Writes pattern `mine` from another thread while reading pattern `theirs` here; "ok" or what went wrong.
-    private static String exchange(Tcp.Connection connection, int size, int mine, int theirs) {
+    private static String exchange(Tcp.Connection connection, int size, int mine, int theirs, int readDelayMillis) {
         String[] written = new String[1];
         Thread writer = new Thread(() -> {
             byte[] chunk = new byte[4000];
@@ -131,6 +139,13 @@ final class TcpTest {
             connection.close();
         });
         writer.start();
+        if (readDelayMillis > 0) {
+            try {
+                Thread.sleep(readDelayMillis);
+            } catch (InterruptedException e) {
+                return "interrupted";
+            }
+        }
         connection.setReadTimeout(TIMEOUT_NANOS);
         byte[] buffer = new byte[3000];
         int received = 0;

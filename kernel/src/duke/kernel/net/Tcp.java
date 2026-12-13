@@ -514,9 +514,13 @@ public final class Tcp {
             return;
         }
         boolean old = length > 0 ? ahead + length <= 0 : ahead < 0;
-        if (old || ahead >= Math.max(c.in.free(), 1) || syn && ahead == 0) {
+        boolean past = length > 0 ? ahead >= Math.max(c.in.free(), 1) : ahead > c.in.free();
+        if (old || past || syn && ahead == 0) {
             // All old, past the window, or a SYN where data should be: say what we expect instead.
-            acknowledge(c);
+            // Never answer a pure ACK with another pure ACK, or two ends out of step ping-pong forever.
+            if (length > 0) {
+                acknowledge(c);
+            }
             return;
         }
         int dataAt = s.dataAt;
@@ -686,12 +690,12 @@ public final class Tcp {
                 int n = Math.min(Math.min(unsent, room), c.mss);
                 segment(c, c.sndNxt, ACK | (n == unsent ? PSH : 0), offset, n);
                 sent(c, c.sndNxt + n, now);
-            } else if (unsent == 0 && c.finQueued && c.sndNxt == finSeq(c)) {
+            } else if (unsent == 0 && c.finQueued && c.sndNxt == finSeq(c) && room > 0) {
                 segment(c, c.sndNxt, FIN | ACK, 0, 0);
                 sent(c, c.sndNxt + 1, now);
             } else {
-                if (unsent > 0 && c.retransmitAt == 0) {
-                    // The window's shut with nothing out: the timer sends a byte anyway to see if it's open.
+                if ((unsent > 0 || c.finQueued && c.sndNxt == finSeq(c)) && c.retransmitAt == 0) {
+                    // The window's shut with nothing out: the timer sends a byte (or the FIN) anyway to see if it's open.
                     c.retransmitAt = now + c.rto;
                 }
                 return;
@@ -775,8 +779,10 @@ public final class Tcp {
         if (c.state == SYN_RECEIVED) {
             segment(c, c.iss, SYN | ACK, 0, 0);
         } else {
-            // From the highest sent, not sndNxt: while resending, sndNxt is behind what the peer has seen.
-            segment(c, c.sndMax, ACK, 0, 0);
+            // From the highest sent within the peer's window, not sndNxt: while resending, sndNxt is
+            // behind what the peer has seen, while a zero-window probe can push sndMax past it.
+            int seq = c.sndUna + Math.min(c.sndMax - c.sndUna, c.sndWnd);
+            segment(c, seq, ACK, 0, 0);
         }
     }
 
