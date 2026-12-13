@@ -66,11 +66,7 @@ public class ShellTest {
         Path monitor = postmortem.monitor;
         Path fat32 = OUT.resolve("fat32.img");
         FatImage.writeSample(fat32);
-        List<String> command = new ArrayList<>();
-        if (System.getProperty("os.name").startsWith("Windows")) {
-            command.add(System.getenv().getOrDefault("BASH", "bash"));
-        }
-        command.addAll(List.of("tools/qemu.sh", ESP.toString(), "-serial", "stdio",
+        List<String> command = new ArrayList<>(Harness.scriptCommand("tools/qemu.sh", ESP.toString(), "-serial", "stdio",
                 "-drive", "if=none,id=fat32,format=raw,snapshot=on,file=" + fat32,
                 "-device", "virtio-blk-pci,drive=fat32",
                 // Not QEMU's default 10.0.2.0/24, so only an address from DHCP reaches the gateway.

@@ -85,7 +85,7 @@ public class PanicTests {
         Path esp = Harness.buildImage(classes, "duke/panics/" + c.name() + ".main", dir);
         Path serial = dir.resolve("serial.log");
         Postmortem postmortem = Postmortem.in(dir, dir.resolve("kernel.map"));
-        List<String> command = new ArrayList<>(List.of("tools/qemu.sh", esp.toString(), "-serial", "file:" + serial));
+        List<String> command = new ArrayList<>(Harness.scriptCommand("tools/qemu.sh", esp.toString(), "-serial", "file:" + serial));
         command.addAll(postmortem.qemuArguments());
         Process qemu = new ProcessBuilder(command)
                 .directory(Harness.ROOT.toFile())

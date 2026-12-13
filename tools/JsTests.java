@@ -185,7 +185,7 @@ public class JsTests {
         Path image = dir.resolve(imageName);
         FatImage.write(image, files, List.of());
         Postmortem postmortem = Postmortem.in(dir, ShellTest.ESP.resolveSibling("kernel.map"));
-        List<String> command = new ArrayList<>(List.of("tools/qemu.sh", ShellTest.ESP.toString(), "-serial", "stdio",
+        List<String> command = new ArrayList<>(Harness.scriptCommand("tools/qemu.sh", ShellTest.ESP.toString(), "-serial", "stdio",
                 "-drive", "if=none,id=js,format=raw,snapshot=on,file=" + image, "-device", "virtio-blk-pci,drive=js"));
         command.addAll(postmortem.qemuArguments());
         Process qemu = new ProcessBuilder(command)

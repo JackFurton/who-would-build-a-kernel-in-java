@@ -255,6 +255,11 @@ jobs:
       - name: Compiler unit tests
         run: make unit-test
 
+      - name: Run a script through the Java harness
+        run: |
+          java tools/Harness.java tools/make-esp.sh build/harness-esp build/limine/BOOTX64.EFI boot/limine.conf build/kernel.elf
+          test -f build/harness-esp/boot/kernel.elf
+
   metrics:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
