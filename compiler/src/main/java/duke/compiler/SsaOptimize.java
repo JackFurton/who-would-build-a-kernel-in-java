@@ -8,6 +8,7 @@ import duke.compiler.SsaIr.Phi;
 import duke.compiler.SsaIr.Type;
 import duke.compiler.SsaIr.Value;
 import duke.compiler.asm.Cond;
+import java.lang.reflect.AccessFlag;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -34,6 +35,113 @@ final class SsaOptimize {
             changed |= eliminateDeadCode(fn);
         }
         markDivisorFacts(fn);
+        markNullFacts(fn);
+    }
+
+    /**
+     * Propagates proven non-null SSA values ({@code this}, allocations, string/class constants,
+     * caught exceptions, dominating {@code != null} checks, and earlier dereferences in the same
+     * block) to remove redundant {@code NULL_CHECK}s and mark dereferences {@code nonNull}.
+     */
+    private static void markNullFacts(Function fn) {
+        int n = fn.blocks.size();
+        if (n == 0) {
+            return;
+        }
+        Set<Value> alwaysNonNull = new HashSet<>();
+        if (!fn.method.is(AccessFlag.STATIC) && !fn.params.isEmpty()) {
+            alwaysNonNull.add(fn.params.get(0));
+        }
+        for (Block b : fn.blocks) {
+            for (Insn ins : b.insns) {
+                if (ins.result != null && ins.isNonNullProducer()) {
+                    alwaysNonNull.add(ins.result);
+                }
+            }
+        }
+
+        List<Set<Value>> nonNull = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            nonNull.add(new HashSet<>());
+        }
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Block b : fn.blocks) {
+                if (b.preds.size() != 1) {
+                    continue;
+                }
+                Block p = b.preds.get(0);
+                if (p == b) {
+                    continue;
+                }
+                changed |= nonNull.get(b.id).addAll(nonNull.get(p.id));
+                Insn term = p.terminator();
+                if (term == null || term.target == term.fallthrough) {
+                    continue;
+                }
+                Value tested = null;
+                Cond cmp = null;
+                if (term.op == Op.IF_NULL) {
+                    tested = term.args[0];
+                    cmp = term.cond;
+                } else if (term.op == Op.IF_CMP && term.args[0].type == Type.REF) {
+                    if (isNullConst(term.args[1])) {
+                        tested = term.args[0];
+                        cmp = term.cond;
+                    } else if (isNullConst(term.args[0])) {
+                        tested = term.args[1];
+                        cmp = term.cond;
+                    }
+                }
+                if (tested != null) {
+                    Cond effective = (b == term.target) ? cmp : invertCond(cmp);
+                    if (effective == Cond.NE) {
+                        changed |= nonNull.get(b.id).add(tested);
+                    }
+                }
+            }
+        }
+
+        for (Block b : fn.blocks) {
+            Set<Value> nn = new HashSet<>(nonNull.get(b.id));
+            Iterator<Insn> it = b.insns.iterator();
+            while (it.hasNext()) {
+                Insn ins = it.next();
+                switch (ins.op) {
+                    case NULL_CHECK -> {
+                        Value ref = ins.args[0];
+                        if (alwaysNonNull.contains(ref) || nn.contains(ref)) {
+                            it.remove();
+                        } else {
+                            nn.add(ref);
+                        }
+                    }
+                    case GETFIELD, PUTFIELD, ARRAY_LENGTH, ARRAY_LOAD, ARRAY_STORE,
+                            CALL_VIRTUAL, CALL_INTERFACE, MONITOR_ENTER, MONITOR_EXIT, THROW -> {
+                        Value ref = ins.args[0];
+                        if (alwaysNonNull.contains(ref) || nn.contains(ref)) {
+                            ins.nonNull = true;
+                        } else {
+                            nn.add(ref);
+                        }
+                    }
+                    case CALL_SPECIAL -> {
+                        Value ref = ins.args[0];
+                        if (alwaysNonNull.contains(ref) || nn.contains(ref)) {
+                            ins.nonNull = true;
+                        } else {
+                            nn.add(ref);
+                        }
+                    }
+                    default -> { }
+                }
+            }
+        }
+    }
+
+    private static boolean isNullConst(Value v) {
+        return v.def != null && v.def.op == Op.CONST_NULL;
     }
 
     /**

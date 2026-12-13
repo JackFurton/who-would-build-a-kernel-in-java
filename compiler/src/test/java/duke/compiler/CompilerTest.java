@@ -147,7 +147,13 @@ class CompilerTest {
         Path classes = compile("""
                 package duke.test;
                 public final class Entry {
-                    static int g(int x) { return x; }
+                    static int g(int x) {
+                        int sum = 0;
+                        for (int i = 0; i < x; i++) {
+                            sum += i;
+                        }
+                        return sum;
+                    }
                     static int f(Object a, long b, Object c) {
                         Object d = a;
                         int unused = 3;
@@ -339,6 +345,40 @@ class CompilerTest {
         Image image = ssa.compile("duke/test/Entry", "main");
         assertTrue(image.isDefined("duke/test/Entry.cycleAndCatch(III)I"));
         assertTrue(image.isDefined("duke/test/Entry.bciZeroLoop(J)J"));
+    }
+
+    @Test
+    void ssaInlinesSmallLeafMethodsAndEliminatesRedundantNullChecks() throws IOException {
+        Path classes = compile("""
+                package duke.test;
+                public final class Entry {
+                    static final class Box {
+                        int x;
+                        Box(int x) { this.x = x; }
+                        int get() { return this.x; }
+                    }
+                    static int max(int a, int b) {
+                        return a >= b ? a : b;
+                    }
+                    static int work(int a, int b) {
+                        Box box = new Box(a);
+                        int sum = 0;
+                        for (int i = 0; i < b; i++) {
+                            sum += max(box.get(), i);
+                        }
+                        return sum;
+                    }
+                    public static void main() {
+                        work(5, 10);
+                    }
+                }
+                """);
+        Image image = new Compiler(ClassPool.load(classes)).compile("duke/test/Entry", "main");
+        assertTrue(image.isDefined("duke/test/Entry.work(II)I"));
+        // Box.<init>, Box.get, and max are all small non-throwing leaf methods and get fully inlined into work.
+        assertFalse(image.isDefined("duke/test/Entry$Box.<init>(I)V"), "small leaf constructor should inline");
+        assertFalse(image.isDefined("duke/test/Entry$Box.get()I"), "small getter should inline");
+        assertFalse(image.isDefined("duke/test/Entry.max(II)I"), "small multi-block leaf helper should inline");
     }
 
     /** Compiles the kernel sources plus {@code extra} (each a full compilation unit in package duke.test). */

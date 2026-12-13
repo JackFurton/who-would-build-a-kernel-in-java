@@ -99,6 +99,7 @@ final class SsaIr {
         NEW_OBJECT, NEW_ARRAY, NEW_MULTI_ARRAY,
         INSTANCEOF, CHECKCAST,
         MONITOR_ENTER, MONITOR_EXIT,
+        NULL_CHECK,
 
         // Calls and Magic intrinsics.
         CALL_STATIC, CALL_SPECIAL, CALL_VIRTUAL, CALL_INTERFACE, CALL_DYNAMIC,
@@ -230,6 +231,7 @@ final class SsaIr {
         boolean backEdge;
         boolean nonZeroDivisor;
         boolean nonNegOneDivisor;
+        boolean nonNull;
         Object extra;
         /** Live REF handler-local slots from FrameTypes at this instruction (only when method has catches). */
         int[] handlerRefLocals;
@@ -238,6 +240,13 @@ final class SsaIr {
             this.op = op;
             this.args = args;
             this.line = line;
+        }
+
+        boolean isNonNullProducer() {
+            return switch (op) {
+                case NEW_OBJECT, NEW_ARRAY, NEW_MULTI_ARRAY, CONST_STRING, CONST_CLASS, CATCH_EXCEPTION -> true;
+                default -> false;
+            };
         }
 
         boolean isTerminator() {

@@ -87,6 +87,8 @@ final class SsaMethodCompiler {
         this.a = new X64(program.image().text);
         this.fn = SsaBuilder.build(program, method);
         SsaOptimize.run(fn);
+        SsaInline.run(program, fn);
+        SsaOptimize.run(fn);
         SsaBuilder.splitCriticalEdges(fn);
         this.alloc = LinearScan.allocate(program, fn);
     }
@@ -370,7 +372,9 @@ final class SsaMethodCompiler {
             case PUTFIELD -> emitPutField(ins);
             case ARRAY_LENGTH -> {
                 Reg arr = regOf(ins.args[0], RAX);
-                nullCheck(arr, ins);
+                if (!ins.nonNull) {
+                    nullCheck(arr, ins);
+                }
                 Reg d = dstReg(ins.result, RAX);
                 a.load(4, false, d, Mem.at(arr, Layouts.ARRAY_LENGTH_OFFSET));
                 finishDst(ins.result, d);
@@ -383,6 +387,10 @@ final class SsaMethodCompiler {
             case INSTANCEOF -> emitInstanceOf(ins);
             case CHECKCAST -> emitCheckCast(ins);
             case MONITOR_ENTER, MONITOR_EXIT -> emitMonitor(ins);
+            case NULL_CHECK -> {
+                Reg ref = regOf(ins.args[0], RAX);
+                nullCheck(ref, ins);
+            }
 
             case CALL_STATIC, CALL_SPECIAL, CALL_VIRTUAL, CALL_INTERFACE, CALL_DYNAMIC -> emitCallInsn(ins);
             case MAGIC -> emitMagic(ins);
@@ -403,7 +411,9 @@ final class SsaMethodCompiler {
             case THROW -> {
                 ensureInitialized(EXCEPTIONS, ins);
                 loadTo(ins.args[0], RAX);
-                nullCheck(RAX, ins);
+                if (!ins.nonNull) {
+                    nullCheck(RAX, ins);
+                }
                 a.push(RAX);
                 a.call(program.requireMethod(EXCEPTIONS, "raise", "(Ljava/lang/Throwable;)V"));
                 recordSafepoint(alloc.liveAfter().get(ins), ins.handlerRefLocals, null);
@@ -685,7 +695,9 @@ final class SsaMethodCompiler {
         int width = Layouts.width(ins.descriptor);
         boolean signed = Layouts.signed(ins.descriptor);
         Reg obj = regOf(ins.args[0], RAX);
-        nullCheck(obj, ins);
+        if (!ins.nonNull) {
+            nullCheck(obj, ins);
+        }
         Reg d = dstReg(ins.result, RAX);
         a.load(width, signed, d, Mem.at(obj, offset));
         finishDst(ins.result, d);
@@ -696,7 +708,9 @@ final class SsaMethodCompiler {
         int offset = program.layouts().of(field.ownerName()).offsetOf(field.name());
         int width = Layouts.width(ins.descriptor);
         Reg obj = regOf(ins.args[0], RAX);
-        nullCheck(obj, ins);
+        if (!ins.nonNull) {
+            nullCheck(obj, ins);
+        }
         Reg val = regOf(ins.args[1], RDX);
         a.store(width, Mem.at(obj, offset), val);
     }
@@ -754,7 +768,9 @@ final class SsaMethodCompiler {
 
     /** Expects array in RAX and index in RCX; null-checks, bounds-checks and zero-extends RCX. */
     private void checkedArrayAccess(Insn ins) {
-        nullCheck(RAX, ins);
+        if (!ins.nonNull) {
+            nullCheck(RAX, ins);
+        }
         X64.Label inBounds = new X64.Label();
         a.alu(Alu.CMP, false, Mem.at(RAX, Layouts.ARRAY_LENGTH_OFFSET), RCX);
         a.jccShort(Cond.A, inBounds);
@@ -851,7 +867,9 @@ final class SsaMethodCompiler {
 
     private void emitMonitor(Insn ins) {
         loadTo(ins.args[0], RAX);
-        nullCheck(RAX, ins);
+        if (!ins.nonNull) {
+            nullCheck(RAX, ins);
+        }
         a.push(RAX);
         String name = ins.op == Op.MONITOR_ENTER ? "monitorEnter" : "monitorExit";
         a.call(program.requireMethod(RUNTIME, name, "(Ljava/lang/Object;)V"));
@@ -873,6 +891,10 @@ final class SsaMethodCompiler {
             }
             case CALL_SPECIAL -> {
                 program.requireClass(m.ownerName());
+                if (!"<init>".equals(m.name()) && !ins.nonNull) {
+                    loadTo(ins.args[0], RAX);
+                    nullCheck(RAX, ins);
+                }
                 int slots = pushCallArgs(ins.args);
                 a.call(program.requireMethod(m));
                 recordSafepoint(alloc.liveAfter().get(ins), ins.handlerRefLocals, null);
@@ -886,8 +908,10 @@ final class SsaMethodCompiler {
                 boolean exact = m.is(AccessFlag.PRIVATE) || m.is(AccessFlag.FINAL)
                         || m.owner().flags().has(AccessFlag.FINAL) || !pool.isOverridden(m);
                 program.requireClass(m.ownerName());
-                loadTo(ins.args[0], RAX);
-                nullCheck(RAX, ins);
+                if (!ins.nonNull) {
+                    loadTo(ins.args[0], RAX);
+                    nullCheck(RAX, ins);
+                }
                 int slots = pushCallArgs(ins.args);
                 if (exact) {
                     a.call(program.requireMethod(m));
@@ -903,8 +927,10 @@ final class SsaMethodCompiler {
             }
             case CALL_INTERFACE -> {
                 if (m.is(AccessFlag.PRIVATE)) {
-                    loadTo(ins.args[0], RAX);
-                    nullCheck(RAX, ins);
+                    if (!ins.nonNull) {
+                        loadTo(ins.args[0], RAX);
+                        nullCheck(RAX, ins);
+                    }
                     int slots = pushCallArgs(ins.args);
                     a.call(program.requireMethod(m));
                     recordSafepoint(alloc.liveAfter().get(ins), ins.handlerRefLocals, null);
@@ -919,8 +945,10 @@ final class SsaMethodCompiler {
 
     private void emitInterfaceCall(String iface, Insn ins) {
         int selector = program.requireInterfaceCall(iface, ins.name, ins.descriptor);
-        loadTo(ins.args[0], RAX);
-        nullCheck(RAX, ins);
+        if (!ins.nonNull) {
+            loadTo(ins.args[0], RAX);
+            nullCheck(RAX, ins);
+        }
         int slots = pushCallArgs(ins.args);
         a.load(8, false, RAX, Mem.at(RSP, 8 * (slots - 1)));
         a.load(8, false, RAX, Mem.at(RAX));

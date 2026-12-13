@@ -161,6 +161,7 @@ public final class Compiler {
     record Safepoint(int offset, List<Integer> refSlots) {}
 
     private final Map<String, List<Safepoint>> safepoints = new LinkedHashMap<>();
+    private final Map<String, java.util.Optional<SsaIr.Function>> inlineCache = new LinkedHashMap<>();
 
     /** Packages every build includes without being asked. Generated code lives here, so no flag is needed for it. */
     public static final List<String> DEFAULT_INCLUDES = List.of("duke/js/gen/");
@@ -217,6 +218,10 @@ public final class Compiler {
 
     public void userMode() {
         user = true;
+    }
+
+    Map<String, java.util.Optional<SsaIr.Function>> inlineCache() {
+        return inlineCache;
     }
 
     /** Selects the SSA IR + linear-scan register allocation backend (the default). */
