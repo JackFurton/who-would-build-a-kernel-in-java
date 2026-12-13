@@ -11,11 +11,12 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * {@code dukec --classes DIR --entry pkg/Class.method --output kernel.elf [--map kernel.map] [--include pkg/Class|pkg/]... [--user]}
+ * {@code dukec --classes DIR --entry pkg/Class.method --output kernel.elf [--map kernel.map] [--include pkg/Class|pkg/]... [--user] [--ssa]}
  *
  * <p>{@code --include} adds classes (or whole packages, with a trailing slash) that are compiled in and
  * initialized at boot though nothing refers to them. {@link Compiler#DEFAULT_INCLUDES} are always on.
  * {@code --user} builds a static Linux executable for ring 3 instead of a kernel.
+ * {@code --ssa} selects the SSA IR and linear-scan register allocator back end.
  */
 public final class Main {
 
@@ -29,6 +30,7 @@ public final class Main {
         Path map = null;
         List<String> includes = new ArrayList<>(Compiler.DEFAULT_INCLUDES);
         boolean user = false;
+        boolean ssa = false;
         for (int i = 0; i < args.length; i++) {
             String value = i + 1 < args.length ? args[i + 1] : null;
             switch (args[i]) {
@@ -39,6 +41,10 @@ public final class Main {
                 case "--include" -> includes.add(require(value, args[i]));
                 case "--user" -> {
                     user = true;
+                    continue;
+                }
+                case "--ssa" -> {
+                    ssa = true;
                     continue;
                 }
                 default -> usage("unknown argument " + args[i]);
@@ -59,6 +65,9 @@ public final class Main {
             Compiler compiler = new Compiler(ClassPool.load(classes));
             if (user) {
                 compiler.userMode();
+            }
+            if (ssa) {
+                compiler.ssaMode();
             }
             includes.forEach(compiler::include);
             Image image = compiler.compile(entry.substring(0, dot), entry.substring(dot + 1));
@@ -95,7 +104,7 @@ public final class Main {
 
     private static void usage(String problem) {
         System.err.println("dukec: " + problem);
-        System.err.println("usage: dukec --classes DIR --entry pkg/Class.method --output kernel.elf [--map kernel.map] [--include pkg/Class|pkg/]...");
+        System.err.println("usage: dukec --classes DIR --entry pkg/Class.method --output kernel.elf [--map kernel.map] [--include pkg/Class|pkg/]... [--user] [--ssa]");
         System.exit(2);
     }
 }

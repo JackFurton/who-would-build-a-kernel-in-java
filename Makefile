@@ -60,7 +60,7 @@ $(BUILD)/kclasses.stamp: $(KERNEL_SRCS) $(BUILD)/jsgen.stamp
 	touch $@
 
 $(BUILD)/kernel.elf: $(DUKEC_TARGET) $(BUILD)/kclasses.stamp
-	$(DUKEC) --classes $(BUILD)/kclasses --entry duke/kernel/Kernel.main --output $@ --map $(BUILD)/kernel.map
+	$(DUKEC) $(DUKEC_FLAGS) --classes $(BUILD)/kclasses --entry duke/kernel/Kernel.main --output $@ --map $(BUILD)/kernel.map
 
 $(BUILD)/limine/BOOTX64.EFI:
 	rm -rf $(BUILD)/limine

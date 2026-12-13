@@ -76,6 +76,8 @@ class X64Test {
                 c("add qword ptr [rsp], rcx", "48 01 0c 24", a -> a.alu(X64.Alu.ADD, true, Mem.at(RSP), RCX)),
                 c("imul eax, ecx", "0f af c1", a -> a.imul(false, RAX, RCX)),
                 c("imul rax, rcx", "48 0f af c1", a -> a.imul(true, RAX, RCX)),
+                c("imul rax, rcx, 10", "48 6b c1 0a", a -> a.imulImm(true, RAX, RCX, 10)),
+                c("imul r8d, r9d, 1000", "45 69 c1 e8 03 00 00", a -> a.imulImm(false, R8, R9, 1000)),
                 c("idiv ecx", "f7 f9", a -> a.idiv(false, RCX)),
                 c("idiv rcx", "48 f7 f9", a -> a.idiv(true, RCX)),
                 c("neg eax", "f7 d8", a -> a.neg(false, RAX)),
@@ -219,6 +221,22 @@ class X64Test {
         a.bind(end);
         a.ret();              // 11
         assertEquals("0f8405000000" + "e9f5ffffff" + "c3", HexFormat.of().formatHex(s.toByteArray()));
+    }
+
+    @Test
+    void shortLabelsPatchForwardAndBackward() {
+        Section s = new Section(".text", Section.Kind.TEXT);
+        X64 a = new X64(s);
+        X64.Label top = new X64.Label();
+        X64.Label end = new X64.Label();
+        a.bind(top);
+        a.jccShort(Cond.E, end);   // 0: 74 06 -> 8
+        a.jccShort(Cond.NE, top);  // 2: 75 fc -> 0
+        a.jmpShort(end);           // 4: eb 02 -> 8
+        a.jmpShort(top);           // 6: eb f8 -> 0
+        a.bind(end);
+        a.ret();                   // 8: c3
+        assertEquals("7406" + "75fc" + "eb02" + "ebf8" + "c3", HexFormat.of().formatHex(s.toByteArray()));
     }
 
     @Test

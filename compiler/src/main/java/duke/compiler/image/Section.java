@@ -104,6 +104,10 @@ public final class Section {
         return bytes[offset] & 0xFF;
     }
 
+    public void put8(int offset, int value) {
+        bytes[offset] = (byte) value;
+    }
+
     public void put32(int offset, int value) {
         for (int i = 0; i < 4; i++) {
             bytes[offset + i] = (byte) (value >>> (8 * i));

@@ -32,10 +32,28 @@ public class Conformance {
     /** {@code --gc-stress N} collects every N allocations while the suite runs. */
     static int gcStress;
 
+    private record Backend(String name, String... flags) {}
+
     public static void main(String[] args) throws Exception {
-        if (args.length == 2 && args[0].equals("--gc-stress")) {
-            gcStress = Integer.parseInt(args[1]);
+        String onlyBackend = null;
+        for (int i = 0; i < args.length; i++) {
+            switch (args[i]) {
+                case "--gc-stress" -> gcStress = Integer.parseInt(args[++i]);
+                case "--backend" -> onlyBackend = args[++i];
+                default -> throw new IllegalArgumentException("unknown argument: " + args[i]);
+            }
         }
+        List<Backend> backends = new ArrayList<>();
+        if (onlyBackend == null || onlyBackend.equals("template")) {
+            backends.add(new Backend("template"));
+        }
+        if (onlyBackend == null || onlyBackend.equals("ssa")) {
+            backends.add(new Backend("ssa", "--ssa"));
+        }
+        if (backends.isEmpty()) {
+            throw new IllegalArgumentException("unknown backend: " + onlyBackend);
+        }
+
         Harness.deleteRecursively(OUT);
         List<Path> testSources = Harness.javaFiles(TESTS);
 
@@ -68,34 +86,43 @@ public class Conformance {
 
         Path kernelClasses = OUT.resolve("kclasses");
         Harness.compileKernel(kernelClasses, List.of(TESTS, gen));
-        Path esp = Harness.buildImage(kernelClasses, PACKAGE.replace('.', '/') + "/Main.main", OUT);
-        Path serial = OUT.resolve("serial.log");
-        // The GC-stress run takes about 150 s on a fast CI runner and over twice that on a slow one.
-        int boot = Harness.runStatus(OUT.resolve("boot.txt"),
-                Harness.scriptCommand("tools/boot-test.sh", esp.toString(), serial.toString(), DONE, "600")
-                        .toArray(String[]::new));
 
-        Map<String, String> actual = parse(serial);
-        List<String> failures = new ArrayList<>();
-        for (Map.Entry<String, String> e : expected.entrySet()) {
-            String got = actual.get(e.getKey());
-            if (got == null) {
-                failures.add(e.getKey() + ": no result (kernel stopped before reaching it)");
-            } else if (!got.equals(e.getValue())) {
-                failures.add(e.getKey() + ": expected \"" + e.getValue() + "\", got \"" + got + "\"");
+        boolean allPassed = true;
+        for (Backend backend : backends) {
+            Path dir = OUT.resolve(backend.name());
+            Path esp = Harness.buildImage(kernelClasses, PACKAGE.replace('.', '/') + "/Main.main", dir, backend.flags());
+            Path serial = dir.resolve("serial.log");
+            // The GC-stress run takes about 150 s on a fast CI runner and over twice that on a slow one.
+            int boot = Harness.runStatus(dir.resolve("boot.txt"),
+                    Harness.scriptCommand("tools/boot-test.sh", esp.toString(), serial.toString(), DONE, "600")
+                            .toArray(String[]::new));
+
+            Map<String, String> actual = parse(serial);
+            List<String> failures = new ArrayList<>();
+            for (Map.Entry<String, String> e : expected.entrySet()) {
+                String got = actual.get(e.getKey());
+                if (got == null) {
+                    failures.add(e.getKey() + ": no result (kernel stopped before reaching it)");
+                } else if (!got.equals(e.getValue())) {
+                    failures.add(e.getKey() + ": expected \"" + e.getValue() + "\", got \"" + got + "\"");
+                }
+            }
+
+            int passed = expected.size() - failures.size();
+            failures.forEach(f -> System.out.println("FAIL [" + backend.name() + "] " + f));
+            if (boot != 0) {
+                System.out.println(Files.readString(dir.resolve("boot.txt")));
+            }
+            String summary = "conformance [" + backend.name() + "]"
+                    + (gcStress > 0 ? " (GC every " + gcStress + " allocations)" : "") + ": "
+                    + passed + "/" + expected.size() + " passed";
+            System.out.println(summary);
+            writeStepSummary(summary, failures);
+            if (!failures.isEmpty() || boot != 0) {
+                allPassed = false;
             }
         }
-
-        int passed = expected.size() - failures.size();
-        failures.forEach(f -> System.out.println("FAIL " + f));
-        if (boot != 0) {
-            System.out.println(Files.readString(OUT.resolve("boot.txt")));
-        }
-        String summary = "conformance" + (gcStress > 0 ? " (GC every " + gcStress + " allocations)" : "") + ": "
-                + passed + "/" + expected.size() + " passed";
-        System.out.println(summary);
-        writeStepSummary(summary, failures);
-        System.exit(failures.isEmpty() && boot == 0 ? 0 : 1);
+        System.exit(allPassed ? 0 : 1);
     }
 
     static String normalize(Object value) {

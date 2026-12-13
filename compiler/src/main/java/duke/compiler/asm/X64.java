@@ -15,6 +15,8 @@ public final class X64 {
         private int position = -1;
         /** Sites waiting for this label: each 32-bit slot gets the label's offset from its origin. */
         private final List<int[]> pending = new ArrayList<>();
+        /** Short-branch sites waiting for this label: each 8-bit slot gets the signed offset from its origin. */
+        private final List<int[]> pending8 = new ArrayList<>();
 
         public boolean isBound() {
             return position >= 0;
@@ -80,6 +82,28 @@ public final class X64 {
             out.put32(p[0], label.position - p[1]);
         }
         label.pending.clear();
+        for (int[] p : label.pending8) {
+            int delta = label.position - p[1];
+            if (delta != (byte) delta) {
+                throw new IllegalStateException("short branch out of range: " + delta);
+            }
+            out.put8(p[0], delta);
+        }
+        label.pending8.clear();
+    }
+
+    private void rel8(Label label) {
+        int origin = out.size() + 1;
+        if (label.isBound()) {
+            int delta = label.position - origin;
+            if (delta != (byte) delta) {
+                throw new IllegalStateException("short branch out of range: " + delta);
+            }
+            out.emit8(delta);
+        } else {
+            label.pending8.add(new int[] {out.size(), origin});
+            out.emit8(0);
+        }
     }
 
     private void rel32(Label label) {
@@ -105,10 +129,20 @@ public final class X64 {
         rel32(target);
     }
 
+    public void jmpShort(Label target) {
+        out.emit8(0xEB);
+        rel8(target);
+    }
+
     public void jcc(Cond cond, Label target) {
         out.emit8(0x0F);
         out.emit8(0x80 | cond.code());
         rel32(target);
+    }
+
+    public void jccShort(Cond cond, Label target) {
+        out.emit8(0x70 | cond.code());
+        rel8(target);
     }
 
     public void call(String symbol) {
@@ -277,6 +311,12 @@ public final class X64 {
 
     public void imul(boolean wide, Reg dst, Reg src) {
         regOp(wide, false, dst.code(), src.code(), 0x0F, 0xAF);
+    }
+
+    public void imulImm(boolean wide, Reg dst, Reg src, int imm) {
+        boolean small = imm == (byte) imm;
+        regOp(wide, false, dst.code(), src.code(), small ? 0x6B : 0x69);
+        emitImm(imm, small);
     }
 
     public void idiv(boolean wide, Reg divisor) {

@@ -259,6 +259,73 @@ class CompilerTest {
         assertTrue(Compiler.DEFAULT_INCLUDES.contains("duke/js/gen/"));
     }
 
+    @Test
+    void ssaCompilesKernelAndShrinksConsolePrintLongByAtLeastHalf() throws IOException {
+        Path classes = compile("""
+                package duke.test;
+                public final class Entry {
+                    public static void main() {
+                        duke.kernel.Console.print(42L);
+                    }
+                }
+                """);
+        Image template = new Compiler(ClassPool.load(classes)).compile("duke/test/Entry", "main");
+        Compiler ssaCompiler = new Compiler(ClassPool.load(classes));
+        ssaCompiler.ssaMode();
+        Image ssa = ssaCompiler.compile("duke/test/Entry", "main");
+
+        String sym = "duke/kernel/Console.print(J)V";
+        int templateSize = template.symbols().stream().filter(s -> s.name().equals(sym)).findFirst().orElseThrow().size();
+        int ssaSize = ssa.symbols().stream().filter(s -> s.name().equals(sym)).findFirst().orElseThrow().size();
+        System.out.println("Console.print(J)V: template=" + templateSize + " bytes, ssa=" + ssaSize + " bytes");
+        assertTrue(ssaSize * 2 <= templateSize,
+                "expected Console.print(J)V to shrink by at least half: template=" + templateSize + ", ssa=" + ssaSize);
+
+        // Full kernel also compiles cleanly under --ssa.
+        Compiler kernelSsa = new Compiler(ClassPool.load(classes));
+        kernelSsa.ssaMode();
+        Image.Linked linked = kernelSsa.compile("duke/kernel/Kernel", "main").link(Compiler.KERNEL_BASE);
+        assertTrue(linked.address(Compiler.ENTRY_SYMBOL) >= Compiler.KERNEL_BASE);
+    }
+
+    @Test
+    void ssaHandlesPhiSwapCyclesExceptionsAndSynchronized() throws IOException {
+        Path classes = compile("""
+                package duke.test;
+                public final class Entry {
+                    static synchronized int cycleAndCatch(int a, int b, int n) {
+                        int acc = 0;
+                        for (int i = 0; i < n; i++) {
+                            int t = a;
+                            a = b;
+                            b = t + i;
+                        }
+                        try {
+                            acc = a / b;
+                        } catch (ArithmeticException e) {
+                            acc = a + b;
+                        }
+                        return acc;
+                    }
+                    static long bciZeroLoop(long n) {
+                        while (n != 0) {
+                            n--;
+                        }
+                        return n;
+                    }
+                    public static void main() {
+                        cycleAndCatch(1, 2, 10);
+                        bciZeroLoop(5L);
+                    }
+                }
+                """);
+        Compiler ssa = new Compiler(ClassPool.load(classes));
+        ssa.ssaMode();
+        Image image = ssa.compile("duke/test/Entry", "main");
+        assertTrue(image.isDefined("duke/test/Entry.cycleAndCatch(III)I"));
+        assertTrue(image.isDefined("duke/test/Entry.bciZeroLoop(J)J"));
+    }
+
     /** Compiles the kernel sources plus {@code extra} (each a full compilation unit in package duke.test). */
     private Path compile(String... extra) throws IOException {
         Path out = tmp.resolve("classes");

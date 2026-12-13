@@ -170,6 +170,7 @@ public final class Compiler {
 
     /** A static Linux executable for ring 3 rather than a kernel: no Limine, no privileged boot code. */
     private boolean user;
+    private boolean ssa;
     private String userRuntimeInit;
     private String userRuntimeArguments;
     private String userRuntimeFinish;
@@ -218,6 +219,11 @@ public final class Compiler {
         user = true;
     }
 
+    /** Selects the SSA IR + linear-scan register allocation backend instead of template codegen. */
+    public void ssaMode() {
+        ssa = true;
+    }
+
     public Image compile(String entryClass, String entryMethod) {
         // A program's main may take its arguments or not, as on HotSpot since Java 25; the kernel's takes none.
         ClassPool.ResolvedMethod main = user ? pool.findMethod(entryClass, entryMethod, "([Ljava/lang/String;)V") : null;
@@ -262,7 +268,12 @@ public final class Compiler {
 
         do {
             while (!worklist.isEmpty()) {
-                new MethodCompiler(this, worklist.removeFirst()).compile();
+                ClassPool.ResolvedMethod next = worklist.removeFirst();
+                if (ssa) {
+                    SsaMethodCompiler.compile(this, next);
+                } else {
+                    new MethodCompiler(this, next).compile();
+                }
             }
             resolveDispatchTargets();
         } while (!worklist.isEmpty());

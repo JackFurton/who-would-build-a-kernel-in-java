@@ -53,12 +53,22 @@ final class Harness {
     }
 
     /** Runs dukec and lays the result out as a bootable ESP directory under {@code dir}. */
-    static Path buildImage(Path classes, String entry, Path dir) throws Exception {
+    static Path buildImage(Path classes, String entry, Path dir, String... extraFlags) throws Exception {
         Path elf = dir.resolve("kernel.elf");
         String compiler = ROOT.resolve("compiler/build/install/dukec/bin/dukec" + (WINDOWS ? ".bat" : "")).toString();
-        run(dir.resolve("dukec.txt"), compiler,
-                "--classes", classes.toString(), "--entry", entry,
-                "--output", elf.toString(), "--map", dir.resolve("kernel.map").toString());
+        List<String> cmd = new ArrayList<>();
+        cmd.add(compiler);
+        if (extraFlags.length > 0) {
+            cmd.addAll(Arrays.asList(extraFlags));
+        } else {
+            String envFlags = System.getenv("DUKEC_FLAGS");
+            if (envFlags != null && !envFlags.isBlank()) {
+                cmd.addAll(Arrays.asList(envFlags.trim().split("\\s+")));
+            }
+        }
+        cmd.addAll(List.of("--classes", classes.toString(), "--entry", entry,
+                "--output", elf.toString(), "--map", dir.resolve("kernel.map").toString()));
+        run(dir.resolve("dukec.txt"), cmd.toArray(String[]::new));
         Path esp = dir.resolve("esp");
         run(null, scriptCommand("tools/make-esp.sh", ROOT.relativize(esp).toString(), "build/limine/BOOTX64.EFI",
             "boot/limine.conf", ROOT.relativize(elf).toString()).toArray(String[]::new));
