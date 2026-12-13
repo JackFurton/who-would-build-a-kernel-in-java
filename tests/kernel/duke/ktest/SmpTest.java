@@ -39,25 +39,71 @@ final class SmpTest {
         assertEquals(0, word[0], "stored");
     }
 
-    // Whichever CPU's timer fires first after the deadline wakes a sleeper, so a thread that
-    // sleeps often lands on more than one of them.
+    private static volatile int moveTurn;
+
+    // Hands a thread back and forth between another CPU (while this one stays busy) and this CPU
+    // (through wait()), so it has to migrate without depending on which CPU's timer fires first.
     static void testThreadsMoveBetweenCpus() throws InterruptedException {
         if (Smp.onlineCount() < 2) {
             return;
         }
+        Object gate = new Object();
+        boolean[] ready = new boolean[1];
         long[] seen = new long[1];
-        Thread sleeper = new Thread(() -> {
-            for (int i = 0; i < 40; i++) {
-                seen[0] |= 1L << Magic.cpuIndex();
-                try {
-                    Thread.sleep(10);
-                } catch (InterruptedException e) {
-                    return;
+        moveTurn = 0;
+        Thread mover = new Thread(() -> {
+            synchronized (gate) {
+                ready[0] = true;
+                gate.notify();
+                while (true) {
+                    while (moveTurn == 0) {
+                        try {
+                            gate.wait();
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                    if (moveTurn < 0) {
+                        return;
+                    }
+                    seen[0] |= 1L << Magic.cpuIndex();
+                    boolean direct = moveTurn == 2;
+                    moveTurn = 0;
+                    if (direct) {
+                        gate.notify();
+                    }
                 }
             }
         });
-        sleeper.start();
-        sleeper.join();
+        mover.start();
+        synchronized (gate) {
+            while (!ready[0]) {
+                gate.wait();
+            }
+        }
+        for (int i = 0; i < 16; i++) {
+            // Keep this CPU busy so an idle CPU picks up mover.
+            synchronized (gate) {
+                moveTurn = 1;
+                gate.notify();
+            }
+            while (moveTurn != 0) {
+                Magic.pause();
+            }
+            // Yield this CPU straight to mover inside wait().
+            synchronized (gate) {
+                moveTurn = 2;
+                gate.notify();
+                while (moveTurn != 0) {
+                    gate.wait();
+                }
+            }
+        }
+        synchronized (gate) {
+            moveTurn = -1;
+            gate.notify();
+        }
+        mover.join();
         int cpus = 0;
         for (long bits = seen[0]; bits != 0; bits &= bits - 1) {
             cpus++;
@@ -111,16 +157,22 @@ final class SmpTest {
         if (Smp.onlineCount() < 2) {
             return;
         }
+        long tscStart = Magic.readTimestamp();
+        HpetClock.spinNanos(10_000_000L);
+        long tscBudget = Math.max(1L, (Magic.readTimestamp() - tscStart) * 100);
         for (int attempt = 0; attempt < 5; attempt++) {
             spinning = false;
             Thread spinner = new Thread(() -> {
                 Magic.disableInterrupts();
+                // Drop any preemption already queued so the loop back-edge stays in this frame.
+                Magic.cancelPreemption();
                 spinningOn = Magic.cpuIndex();
+                // Bounded with inline rdtsc, not HpetClock.nanos(): under KVM an HPET read is a
+                // VM exit where the NMI lands, and once nanos() returns the loop's operand stack
+                // overwrites its saved return address before the locator reads it.
+                long start = Magic.readTimestamp();
                 spinning = true;
-                // Bounded, in case it landed on the CPU that's meant to locate it. Reading the clock
-                // only every 1024 turns keeps the NMI mostly landing in this frame, not in nanos().
-                long until = HpetClock.nanos() + 1_000_000_000L;
-                for (int i = 1; spinning && ((i & 1023) != 0 || HpetClock.nanos() < until); i++) {
+                for (int i = 0; spinning && i < 100_000_000 && Magic.readTimestamp() - start < tscBudget; i++) {
                     Magic.pause();
                 }
                 spinning = false;
@@ -131,16 +183,12 @@ final class SmpTest {
                 Magic.pause();
             }
             long[] where = spinning ? Smp.locate(spinningOn) : null;
-            // Its caller too, while the spinner is still there to read it from.
-            long caller = where != null && where[1] != 0 ? Magic.peekLong(where[1] + 8) - 1 : 0;
             boolean stillSpinning = spinning;
             spinning = false;
             spinner.join();
             if (where != null && stillSpinning) {
                 String at = Backtrace.describe(where[0]);
-                String from = Backtrace.describe(caller);
-                assertTrue(at.contains("SmpTest") || at.contains("HpetClock.nanos") && from.contains("SmpTest"),
-                        "located at " + at + ", called from " + from);
+                assertTrue(at.contains("SmpTest"), "located at " + at);
                 return;
             }
         }
