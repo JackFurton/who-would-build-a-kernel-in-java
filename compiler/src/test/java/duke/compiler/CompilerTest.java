@@ -153,20 +153,36 @@ class CompilerTest {
                         int unused = 3;
                         return g(unused);
                     }
+                    static int keepLive(Object a, long b, Object c) {
+                        Object d = new Object();
+                        int r = g(3);
+                        return r + (a == c ? 1 : 0) + (d != null ? 2 : 0);
+                    }
                     public static void main() {
                         f(null, 0, null);
+                        keepLive(null, 0, null);
                     }
                 }
                 """);
-        Compiler compiler = new Compiler(ClassPool.load(classes));
-        compiler.compile("duke/test/Entry", "main");
-        List<Compiler.Safepoint> sites = compiler.safepoints("duke/test/Entry.f(Ljava/lang/Object;JLjava/lang/Object;)I");
-        // Args a (slot 0), b (1-2), c (3) sit above rbp, last argument lowest: a at +16+8*3, c at +16.
-        // Locals d (4) and unused (5) sit below it: d at -8. The int arguments to g aren't references.
-        Compiler.Safepoint call = sites.get(sites.size() - 1);
-        assertEquals(List.of(40, 16, -8), call.refSlots());
-        Compiler.Safepoint prologue = sites.get(0);
-        assertEquals(List.of(40, 16), prologue.refSlots(), "before any local is assigned only arguments are live");
+        // Template backend retains every non-TOP local slot across calls.
+        Compiler template = new Compiler(ClassPool.load(classes));
+        template.templateMode();
+        template.compile("duke/test/Entry", "main");
+        List<Compiler.Safepoint> tplSites = template.safepoints("duke/test/Entry.f(Ljava/lang/Object;JLjava/lang/Object;)I");
+        assertEquals(List.of(40, 16, -8), tplSites.getLast().refSlots());
+        assertEquals(List.of(40, 16), tplSites.getFirst().refSlots(), "before any local is assigned only arguments are live");
+
+        // SSA backend uses liveness analysis: dead references in f are dropped before calling g,
+        // while live references in keepLive (a at +40, c at +16, newly allocated d at -8) stay rooted.
+        Compiler ssa = new Compiler(ClassPool.load(classes));
+        ssa.compile("duke/test/Entry", "main");
+        List<Compiler.Safepoint> ssaDead = ssa.safepoints("duke/test/Entry.f(Ljava/lang/Object;JLjava/lang/Object;)I");
+        assertEquals(List.of(40, 16), ssaDead.getFirst().refSlots());
+        assertEquals(List.of(), ssaDead.getLast().refSlots());
+
+        List<Compiler.Safepoint> ssaLive = ssa.safepoints("duke/test/Entry.keepLive(Ljava/lang/Object;JLjava/lang/Object;)I");
+        assertEquals(List.of(40, 16), ssaLive.getFirst().refSlots());
+        assertEquals(List.of(40, 16, -8), ssaLive.getLast().refSlots());
     }
 
     @Test
@@ -269,10 +285,10 @@ class CompilerTest {
                     }
                 }
                 """);
-        Image template = new Compiler(ClassPool.load(classes)).compile("duke/test/Entry", "main");
-        Compiler ssaCompiler = new Compiler(ClassPool.load(classes));
-        ssaCompiler.ssaMode();
-        Image ssa = ssaCompiler.compile("duke/test/Entry", "main");
+        Compiler templateCompiler = new Compiler(ClassPool.load(classes));
+        templateCompiler.templateMode();
+        Image template = templateCompiler.compile("duke/test/Entry", "main");
+        Image ssa = new Compiler(ClassPool.load(classes)).compile("duke/test/Entry", "main");
 
         String sym = "duke/kernel/Console.print(J)V";
         int templateSize = template.symbols().stream().filter(s -> s.name().equals(sym)).findFirst().orElseThrow().size();
@@ -281,10 +297,9 @@ class CompilerTest {
         assertTrue(ssaSize * 2 <= templateSize,
                 "expected Console.print(J)V to shrink by at least half: template=" + templateSize + ", ssa=" + ssaSize);
 
-        // Full kernel also compiles cleanly under --ssa.
-        Compiler kernelSsa = new Compiler(ClassPool.load(classes));
-        kernelSsa.ssaMode();
-        Image.Linked linked = kernelSsa.compile("duke/kernel/Kernel", "main").link(Compiler.KERNEL_BASE);
+        // Full kernel compiles cleanly under the default SSA backend.
+        Image.Linked linked = new Compiler(ClassPool.load(classes))
+                .compile("duke/kernel/Kernel", "main").link(Compiler.KERNEL_BASE);
         assertTrue(linked.address(Compiler.ENTRY_SYMBOL) >= Compiler.KERNEL_BASE);
     }
 

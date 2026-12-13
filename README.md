@@ -83,7 +83,7 @@ The first build downloads a pinned Limine release into `build/limine`.
 
 | Path | What |
 | --- | --- |
-| `compiler/` | `dukec`: class loading, code generation (`MethodCompiler`), x86-64 encoder (`asm/`), ELF writer (`image/`) |
+| `compiler/` | `dukec`: class loading, SSA IR + linear-scan code generation (`Ssa*`, `LinearScan`, `--template` fallback), x86-64 encoder (`asm/`), ELF writer (`image/`) |
 | `kernel/src/` | The kernel's `java.base`: `java.lang`, `duke.rt` (runtime and intrinsics), `duke.kernel` |
 | `compiler/src/main/java/duke/js/` | `jsc`: a JavaScript-subset compiler, to x86-64 Linux executables or to Java for the kernel (see [architecture](docs/architecture.md#jsc-the-javascript-compiler)) |
 | `kernel/js/` | Kernel code written in JavaScript: shell commands so far |

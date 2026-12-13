@@ -170,7 +170,7 @@ public final class Compiler {
 
     /** A static Linux executable for ring 3 rather than a kernel: no Limine, no privileged boot code. */
     private boolean user;
-    private boolean ssa;
+    private boolean ssa = true;
     private String userRuntimeInit;
     private String userRuntimeArguments;
     private String userRuntimeFinish;
@@ -219,9 +219,14 @@ public final class Compiler {
         user = true;
     }
 
-    /** Selects the SSA IR + linear-scan register allocation backend instead of template codegen. */
+    /** Selects the SSA IR + linear-scan register allocation backend (the default). */
     public void ssaMode() {
         ssa = true;
+    }
+
+    /** Selects the original template code generator ({@link MethodCompiler}) instead of SSA. */
+    public void templateMode() {
+        ssa = false;
     }
 
     public Image compile(String entryClass, String entryMethod) {

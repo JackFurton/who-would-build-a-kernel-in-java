@@ -44,11 +44,11 @@ public class Conformance {
             }
         }
         List<Backend> backends = new ArrayList<>();
-        if (onlyBackend == null || onlyBackend.equals("template")) {
-            backends.add(new Backend("template"));
-        }
         if (onlyBackend == null || onlyBackend.equals("ssa")) {
-            backends.add(new Backend("ssa", "--ssa"));
+            backends.add(new Backend("ssa"));
+        }
+        if (onlyBackend == null || onlyBackend.equals("template")) {
+            backends.add(new Backend("template", "--template"));
         }
         if (backends.isEmpty()) {
             throw new IllegalArgumentException("unknown backend: " + onlyBackend);

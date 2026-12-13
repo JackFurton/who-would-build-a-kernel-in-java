@@ -467,7 +467,7 @@ the prologue before the monitor was taken.
 ## Compiler pipeline
 
 ```
-ClassPool ─▶ Compiler (worklist from Kernel.main) ─▶ MethodCompiler per method ─▶ X64 into Image sections ─▶ link ─▶ ElfWriter
+ClassPool ─▶ Compiler (worklist from Kernel.main) ─▶ SsaBuilder ─▶ SsaOptimize ─▶ LinearScan ─▶ SsaMethodCompiler ─▶ X64 ─▶ link ─▶ ElfWriter
 ```
 
 - **ClassPool** holds every class in the image. The world is closed: anything missing from the
@@ -475,9 +475,12 @@ ClassPool ─▶ Compiler (worklist from Kernel.main) ─▶ MethodCompiler per 
 - **Compiler** drives reachability. A method is compiled only once something calls it. A class
   becomes reachable when its statics, methods or literals are used, and that schedules its
   `<clinit>`.
-- **MethodCompiler** is a template code generator. Each bytecode becomes a fixed instruction
-  sequence. That's slow code, but simple enough to trust while the rest of the system gets built.
-  An SSA IR with register allocation is on the roadmap.
+- **SSA backend (`SsaBuilder`, `SsaOptimize`, `LinearScan`, `SsaMethodCompiler`)** is the default
+  code generator: it lowers bytecode into typed SSA form, runs local optimizations (trivial phi
+  elimination, constant folding, `lcmp` branch fusion, dominating divisor checks, dead code
+  elimination), runs linear-scan register allocation over 11 GPRs, and emits x86-64. The original
+  template code generator (**MethodCompiler**) stays available behind `--template` and both are
+  verified by `make conformance`.
 - **X64** encodes instructions. Each form is pinned to clang's output in `X64Test`.
 - **Image / ElfWriter** do layout and relocation (`PC32`, `ABS64`) and emit a static ELF with a
   symbol table, so `objdump` and `gdb` show Java method names.
