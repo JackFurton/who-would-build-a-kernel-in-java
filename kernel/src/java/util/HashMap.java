@@ -74,7 +74,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> {
     }
 
     public HashMap(Map<? extends K, ? extends V> m) {
-        putMapEntries(m);
+        putMapEntries(m, false);
     }
 
     static int hash(Object key) {
@@ -88,7 +88,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> {
     }
 
     /** The JDK presizes from s / 0.75f + 1; for these magnitudes that's exactly s * 4 / 3 + 1. */
-    private void putMapEntries(Map<? extends K, ? extends V> m) {
+    private void putMapEntries(Map<? extends K, ? extends V> m, boolean evict) {
         int s = m.size();
         if (s > 0) {
             if (table == null) {
@@ -103,7 +103,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> {
                 }
             }
             for (Map.Entry<? extends K, ? extends V> e : m.entrySet()) {
-                put(e.getKey(), e.getValue());
+                putVal(e.getKey(), e.getValue(), evict);
             }
         }
     }
@@ -157,6 +157,10 @@ public class HashMap<K, V> extends AbstractMap<K, V> {
 
     @Override
     public V put(K key, V value) {
+        return putVal(key, value, true);
+    }
+
+    private V putVal(K key, V value, boolean evict) {
         if (table == null) {
             resize();
         }
@@ -184,7 +188,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> {
         if (++size > threshold) {
             resize();
         }
-        afterNodeInsertion(true);
+        afterNodeInsertion(evict);
         return null;
     }
 

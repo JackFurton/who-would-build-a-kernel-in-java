@@ -581,6 +581,22 @@ final class Collections2 {
         return map + " " + map.keySet();
     }
 
+    static String linkedHashMapCopyConstructorDoesNotEvict() {
+        Map<Integer, Integer> source = new HashMap<>();
+        source.put(1, 10);
+        source.put(2, 20);
+        source.put(3, 30);
+        LinkedHashMap<Integer, Integer> copy = new LinkedHashMap<>(source) {
+            private int max = 3;
+
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<Integer, Integer> eldest) {
+                return size() > max;
+            }
+        };
+        return copy + " " + copy.keySet();
+    }
+
     static String linkedHashMapFailFastAndClear() {
         LinkedHashMap<Integer, Integer> map = new LinkedHashMap<>();
         map.put(1, 1);
