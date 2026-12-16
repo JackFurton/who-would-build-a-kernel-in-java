@@ -14,6 +14,7 @@ import duke.kernel.x86.LocalApic;
 import duke.rt.Backtrace;
 import duke.rt.Magic;
 import duke.rt.SpinLock;
+import duke.rt.Tib;
 
 /**
  * Brings up the other CPUs. Limine starts them and parks each on its limine_mp_info, in
@@ -51,8 +52,16 @@ public final class Smp {
     private static final boolean[] ONLINE = new boolean[MAX_CPUS];
     private static final int[] APIC_IDS = new int[MAX_CPUS];
     private static final int[] STOPPING = new int[1];
-    /** Each stopped CPU's frame in stopIfRequested, where the collector starts its walk; 0 while running. */
+    /**
+     * Each CPU's stop-the-world state word (8-byte aligned frame pointer plus low-bit tags):
+     * 0 = running; rbp = stopped in stopIfRequested; rbp | 1 = parked idle in parkHalted;
+     * rbp | 2 = idle CPU claimed by the collector via CAS (frozen until resumeOthers).
+     */
+    private static final long IDLE_TAG = 1;
+    private static final long CLAIMED_TAG = 2;
+    private static final long TAG_MASK = 3;
     private static final long[] STOPPED_FRAMES = new long[MAX_CPUS];
+    private static long idleClaims;
     // locate's question to each CPU, then the answer from its NMI handler: rip and rbp, and a flag
     // set after them.
     private static final int[] LOCATE_ASKED = new int[MAX_CPUS];
@@ -159,6 +168,7 @@ public final class Smp {
             return;
         }
         STOPPING[0] = 1;
+        Magic.memoryFence();
         long deadline = HpetClock.nanos() + STOP_TIMEOUT_NANOS;
         long nextKick = 0;
         int straggler;
@@ -180,24 +190,76 @@ public final class Smp {
     }
 
     /**
-     * Lets the stopped CPUs go, and waits until each has: one that hasn't cleared its frame yet
-     * would look stopped to the next collection.
+     * Lets the stopped CPUs go, and waits until each active one has cleared its frame (so it can't
+     * look stopped to the next collection). Claimed idle CPUs are released back to IDLE in place
+     * without waking them from hlt.
      */
     public static void resumeOthers() {
         if (STOPPING[0] == 0) {
             return;
         }
         STOPPING[0] = 0;
+        Magic.memoryFence();
+        int self = Magic.cpuIndex();
         for (int cpu = 0; cpu < cpus; cpu++) {
-            while (STOPPED_FRAMES[cpu] != 0) {
-                Magic.pause();
+            if (cpu == self) {
+                continue;
+            }
+            long addr = frameSlotAddress(cpu);
+            while (true) {
+                long s = STOPPED_FRAMES[cpu];
+                if (s == 0 || (s & TAG_MASK) == IDLE_TAG) {
+                    break;
+                }
+                if ((s & TAG_MASK) == CLAIMED_TAG) {
+                    long idle = (s & ~TAG_MASK) | IDLE_TAG;
+                    if (Magic.compareAndExchangeLong(addr, s, idle) == s) {
+                        break;
+                    }
+                } else {
+                    Magic.pause();
+                }
             }
         }
     }
 
     /** Where to start walking the stack of the thread running on a stopped CPU; 0 if it isn't stopped. */
     public static long stoppedFrame(int cpu) {
-        return STOPPED_FRAMES[cpu];
+        return STOPPED_FRAMES[cpu] & ~TAG_MASK;
+    }
+
+    /** How many times stopOthers claimed a halted CPU directly without kicking it (for tests). */
+    public static long idleClaims() {
+        return idleClaims;
+    }
+
+    /**
+     * Parks this CPU in {@code hlt} while publishing its current frame as an idle GC safepoint.
+     * Interrupts must be off on entry and are left off on return. A collector on another CPU can
+     * claim the parked frame via CAS without sending an IPI or waiting for this CPU to be scheduled;
+     * on wakeup, this CPU waits out any in-flight collection before resuming.
+     */
+    public static void parkHalted() {
+        int cpu = Magic.cpuIndex();
+        long addr = frameSlotAddress(cpu);
+        long idle = Magic.framePointer() | IDLE_TAG;
+        Magic.pokeLong(addr, idle);
+        Magic.memoryFence();
+        if (STOPPING[0] == 0) {
+            // sti; hlt back to back: an interrupt can't slip in between and leave us halted past it.
+            Magic.enableInterrupts();
+            Magic.halt();
+            Magic.disableInterrupts();
+        }
+        while (true) {
+            while (STOPPING[0] != 0) {
+                Magic.pause();
+            }
+            if (Magic.compareAndExchangeLong(addr, idle, 0) == idle) {
+                return;
+            }
+            Magic.pause();
+        }
     }
 
     /** From Runtime.preempt, at a safepoint: waits out a collection running on another CPU. */
@@ -212,11 +274,14 @@ public final class Smp {
         }
         Magic.disableInterrupts();
         int cpu = Magic.cpuIndex();
-        STOPPED_FRAMES[cpu] = Magic.framePointer();
+        long addr = frameSlotAddress(cpu);
+        Magic.pokeLong(addr, Magic.framePointer());
+        Magic.memoryFence();
         while (STOPPING[0] != 0) {
             Magic.pause();
         }
-        STOPPED_FRAMES[cpu] = 0;
+        Magic.pokeLong(addr, 0);
+        Magic.memoryFence();
         Magic.enableInterrupts();
     }
 
@@ -269,13 +334,32 @@ public final class Smp {
         return true;
     }
 
+    private static long frameSlotAddress(int cpu) {
+        return Magic.addressOf(STOPPED_FRAMES) + Tib.ARRAY_DATA + 8L * cpu;
+    }
+
     private static int stillRunning() {
+        int self = Magic.cpuIndex();
+        int straggler = -1;
         for (int cpu = 0; cpu < cpus; cpu++) {
-            if (cpu != Magic.cpuIndex() && ONLINE[cpu] && STOPPED_FRAMES[cpu] == 0) {
-                return cpu;
+            if (cpu == self || !ONLINE[cpu]) {
+                continue;
+            }
+            long s = STOPPED_FRAMES[cpu];
+            if (s == 0) {
+                if (straggler < 0) {
+                    straggler = cpu;
+                }
+            } else if ((s & TAG_MASK) == IDLE_TAG) {
+                long claimed = (s & ~TAG_MASK) | CLAIMED_TAG;
+                if (Magic.compareAndExchangeLong(frameSlotAddress(cpu), s, claimed) == s) {
+                    idleClaims++;
+                } else if (straggler < 0) {
+                    straggler = cpu;
+                }
             }
         }
-        return -1;
+        return straggler;
     }
 
     private static boolean allOnline() {

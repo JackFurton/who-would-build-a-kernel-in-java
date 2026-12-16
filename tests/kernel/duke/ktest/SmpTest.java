@@ -219,6 +219,60 @@ final class SmpTest {
         assertTrue(Heap.collections() - before >= 100, (Heap.collections() - before) + " collections ran meanwhile");
     }
 
+    // Halted idle CPUs are claimed in place via CAS without waiting on an IPI wakeup, and rapid
+    // halt/wake/allocate churn across CPUs stays race-free under continuous collections.
+    static void testCollectionsClaimHaltedCpusAndHandleWakeupChurn() throws InterruptedException {
+        if (Smp.onlineCount() < 2) {
+            return;
+        }
+        // Let other CPUs settle into parkHalted(), then run a burst of collections.
+        Thread.sleep(20);
+        long claimsBefore = Smp.idleClaims();
+        for (int i = 0; i < 200; i++) {
+            Heap.collect();
+        }
+        assertTrue(Smp.idleClaims() > claimsBefore, "expected idle CPUs to be claimed in place");
+
+        // Now hammer the IDLE <-> CLAIMED <-> RUNNING CAS transitions concurrently with allocations.
+        volatileStop = false;
+        boolean[] ok = new boolean[3];
+        Thread[] workers = new Thread[ok.length];
+        for (int t = 0; t < workers.length; t++) {
+            int idx = t;
+            workers[t] = new Thread(() -> {
+                Node list = null;
+                int n = 0;
+                while (!volatileStop) {
+                    list = new Node(idx * 100_000 + n, new byte[64], list);
+                    if (++n == 32) {
+                        for (int k = 31; k >= 0; k--) {
+                            if (list.value != idx * 100_000 + k || list.padding.length != 64) {
+                                return;
+                            }
+                            list = list.next;
+                        }
+                        n = 0;
+                    }
+                    Scheduler.pause();
+                }
+                ok[idx] = true;
+            });
+            workers[t].start();
+        }
+        for (int i = 0; i < 300; i++) {
+            Heap.collect();
+        }
+        volatileStop = true;
+        for (Thread w : workers) {
+            w.join();
+        }
+        for (int t = 0; t < ok.length; t++) {
+            assertTrue(ok[t], "worker " + t + " saw its list intact across pause/GC churn");
+        }
+    }
+
+    private static volatile boolean volatileStop;
+
     private static boolean churn(int seed) {
         for (int round = 0; round < 40; round++) {
             Node head = null;

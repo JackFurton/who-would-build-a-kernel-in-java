@@ -274,12 +274,8 @@ public final class Scheduler {
             return;
         }
         release();
-        // sti; hlt back to back: an interrupt can't slip in between and leave us halted past it.
-        Magic.enableInterrupts();
-        Magic.halt();
-        if ((flags & INTERRUPT_FLAG) == 0) {
-            Magic.disableInterrupts();
-        }
+        Smp.parkHalted();
+        SpinLock.restoreInterrupts(flags);
     }
 
     public static void sleep(long millis) {
@@ -413,8 +409,8 @@ public final class Scheduler {
                 unlock(INTERRUPT_FLAG);
             } else {
                 release();
+                Smp.parkHalted();
                 Magic.enableInterrupts();
-                Magic.halt();
             }
         }
     }
