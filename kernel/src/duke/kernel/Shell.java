@@ -15,6 +15,7 @@ import duke.kernel.user.Elf;
 import duke.kernel.user.Process;
 import duke.kernel.user.UserMode;
 import duke.rt.Heap;
+import duke.rt.Magic;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -190,7 +191,7 @@ public final class Shell {
         }
         switch (words.get(0)) {
             case "help" -> {
-                Console.println("commands: help, uptime, mem, regions, gc, cpus, threads, pci, ls [path], cat <path>, touch <path>, hexdump <path>, run <path> [args] [| <path> [args]], ping [-c <count>] <address>, nc <address> <port> [text], httpd [port], echo <text>, clear, panic");
+                Console.println("commands: help, uptime, mem, regions, gc, cpus, threads, pci, ls [path], cat <path>, touch <path>, hexdump <path>, run <path> [args] [| <path> [args]], ping [-c <count>] <address>, nc <address> <port> [text], httpd [port], echo <text>, clear, panic, reboot");
                 if (!Commands.names().isEmpty()) {
                     StringBuilder more = new StringBuilder("also:");
                     for (int i = 0; i < Commands.names().size(); i++) {
@@ -304,12 +305,23 @@ public final class Shell {
             }
             case "echo" -> Console.println(line.substring(4).strip());
             case "panic" -> Panic.panic("requested from the shell");
+            case "reboot" -> reboot();
             default -> {
                 if (!Commands.run(words)) {
                     Console.println("unknown command: " + words.get(0) + " (try help)");
                 }
             }
         }
+    }
+
+    private static void reboot() {
+        Magic.outb(0x64, 0xFE);
+        long[] descriptor = new long[2];
+        long address = Magic.addressOf(descriptor) + 16;
+        Magic.pokeShort(address, (short) 0);
+        Magic.pokeLong(address + 2, 0);
+        Magic.loadIdt(address);
+        Magic.breakpoint();
     }
 
     private static void printRegions() {

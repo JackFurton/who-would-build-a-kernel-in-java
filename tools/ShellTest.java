@@ -72,6 +72,28 @@ public class ShellTest {
                 // Not QEMU's default 10.0.2.0/24, so only an address from DHCP reaches the gateway.
                 "-netdev", "user,id=net0,net=10.0.3.0/24,hostfwd=tcp:127.0.0.1:" + httpPort + "-:80", "-device", "virtio-net-pci,netdev=net0"));
         command.addAll(postmortem.qemuArguments());
+        int failures = 0;
+        Process panicQemu = new ProcessBuilder(command)
+                .directory(Harness.ROOT.toFile())
+                .redirectErrorStream(true)
+                .start();
+        Thread panicReader = new Thread(() -> pump(panicQemu.getInputStream()));
+        panicReader.setDaemon(true);
+        panicReader.start();
+        try {
+            if (await("duke> ", 0)) {
+                failures += check("panic", () -> type(panicQemu.getOutputStream(), "panic\n"),
+                        "PANIC: requested from the shell");
+            } else {
+                failures++;
+                System.out.println("FAIL panic: the kernel never reached its prompt");
+            }
+        } finally {
+            stopQemu(panicQemu);
+        }
+        panicReader.join();
+        output.setLength(0);
+
         Process qemu = new ProcessBuilder(command)
                 .directory(Harness.ROOT.toFile())
                 .redirectErrorStream(true)
@@ -80,7 +102,6 @@ public class ShellTest {
         reader.setDaemon(true);
         reader.start();
         OutputStream serial = qemu.getOutputStream();
-        int failures = 0;
         try {
             if (!await("duke> ", 0)) {
                 // A triple fault exits silently under -no-reboot, which looks just like a hang.
@@ -243,8 +264,9 @@ public class ShellTest {
                     "sequence: 0,1,1,2,3,5,8,13,21,34 cleaned=true");
             failures += check("help lists registered commands", () -> type(serial, "help\n"),
                     "also: hello, date, fib, meminfo, churn, catches, collections, sequence");
+            failures += check("help lists reboot", () -> type(serial, "help\n"), "clear, panic, reboot");
             failures += framebuffer(serial, monitor);
-            failures += check("panic", () -> type(serial, "panic\n"), "PANIC: requested from the shell");
+            failures += checkExit("reboot", () -> type(serial, "reboot\n"), qemu);
         } finally {
             stopQemu(qemu);
             Files.writeString(OUT.resolve("serial.log"), output.toString());
@@ -437,6 +459,18 @@ public class ShellTest {
             return 0;
         }
         System.out.println("FAIL " + name + ": no \"" + expected + "\" in:\n" + clean(output.substring(from)).indent(4));
+        return 1;
+    }
+
+    static int checkExit(String name, Action action, Process process) throws Exception {
+        checks++;
+        int from = output.length();
+        action.run();
+        if (process.waitFor(10, TimeUnit.SECONDS)) {
+            System.out.println("ok   " + name + " (QEMU exited)");
+            return 0;
+        }
+        System.out.println("FAIL " + name + ": QEMU did not exit:\n" + clean(output.substring(from)).indent(4));
         return 1;
     }
 
