@@ -381,6 +381,59 @@ class CompilerTest {
         assertFalse(image.isDefined("duke/test/Entry.max(II)I"), "small multi-block leaf helper should inline");
     }
 
+    @Test
+    void ssaAllocatesXmmRegistersForFloatAndDouble() throws IOException {
+        Path classes = compile("""
+                package duke.test;
+                public final class Entry {
+                    static double poly(double x, double a, double b, double c, double d, int n) {
+                        double x2 = x * x;
+                        double acc = a;
+                        for (int i = 0; i < n; i++) {
+                            acc = acc * x2 + b;
+                            acc = acc * x2 + c;
+                            acc = acc * x2 + d;
+                        }
+                        return acc * x + x2;
+                    }
+                    static double xmmSwapCycleAndSpill(double x, int n) {
+                        double a = x + 1.0, b = x + 2.0, c = x + 3.0, d = x + 4.0;
+                        double e = x + 5.0, f = x + 6.0, g = x + 7.0, h = x + 8.0;
+                        double p = x + 9.0, q = x + 10.0, r = x + 11.0, s = x + 12.0;
+                        double t = x + 13.0, u = x + 14.0, v = x + 15.0, w = x + 16.0;
+                        for (int i = 0; i < n; i++) {
+                            double tmp = a;
+                            a = b;
+                            b = tmp;
+                            c += d;
+                        }
+                        long bits = Double.doubleToRawLongBits(a + b + c + d + e + f + g + h + p + q + r + s + t + u + v + w);
+                        return Double.longBitsToDouble(bits ^ 1L);
+                    }
+                    public static void main() {
+                        poly(1.5, 2.0, 3.0, 4.0, 5.0, 4);
+                        xmmSwapCycleAndSpill(1.0, 5);
+                    }
+                }
+                """);
+        Compiler templateCompiler = new Compiler(ClassPool.load(classes));
+        templateCompiler.templateMode();
+        Image template = templateCompiler.compile("duke/test/Entry", "main");
+        Image ssa = new Compiler(ClassPool.load(classes)).compile("duke/test/Entry", "main");
+
+        String sym = "duke/test/Entry.poly(DDDDDI)D";
+        Image.Symbol tplSym = template.symbols().stream().filter(s -> s.name().equals(sym)).findFirst().orElseThrow();
+        Image.Symbol ssaSym = ssa.symbols().stream().filter(s -> s.name().equals(sym)).findFirst().orElseThrow();
+        assertTrue(ssaSym.size() * 2 <= tplSym.size(),
+                "expected float-heavy poly to shrink by at least half: template=" + tplSym.size() + ", ssa=" + ssaSym.size());
+        // Check that poly uses direct XMM loads (movsd xmm, [rbp+off]: f2 0f 10) and direct XMM arithmetic (mulsd/addsd).
+        String code = HexFormat.of().formatHex(ssaSym.section().toByteArray(), ssaSym.offset(), ssaSym.offset() + ssaSym.size());
+        assertTrue(code.contains("f20f10"), "expected movsd parameter load in " + code);
+        assertTrue(code.contains("f20f59"), "expected mulsd in " + code);
+        assertTrue(code.contains("f20f58"), "expected addsd in " + code);
+        assertTrue(ssa.isDefined("duke/test/Entry.xmmSwapCycleAndSpill(DI)D"));
+    }
+
     /** Compiles the kernel sources plus {@code extra} (each a full compilation unit in package duke.test). */
     private Path compile(String... extra) throws IOException {
         Path out = tmp.resolve("classes");

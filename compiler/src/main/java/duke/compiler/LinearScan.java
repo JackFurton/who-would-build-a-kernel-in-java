@@ -9,6 +9,7 @@ import duke.compiler.SsaIr.Phi;
 import duke.compiler.SsaIr.RegLoc;
 import duke.compiler.SsaIr.SpillLoc;
 import duke.compiler.SsaIr.Value;
+import duke.compiler.SsaIr.XmmLoc;
 import duke.compiler.asm.Reg;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -22,19 +23,24 @@ import java.util.Map;
 /**
  * Backward liveness analysis and linear-scan register allocation over the SSA CFG.
  *
- * <p>RAX, RCX and RDX stay reserved as fixed/scratch registers (for idiv, shifts, call returns and
- * parallel-move cycle breaking); the other 11 GPRs (RBX, RSI, RDI, R8..R15) are allocatable. Because
- * Duke's runtime treats all GPRs as caller-saved and scans only rbp-relative stack slots at GC
- * safepoints, values live across a call/clobber are assigned spill slots (reusing incoming parameter
- * slots above rbp for parameters, and separating REF and VALUE spill slots for GC safety). Values
- * live across a loop back-edge preemption poll stay in registers on the fast path and are saved on
- * the cold path.
+ * <p>RAX, RCX and RDX stay reserved as fixed/scratch GPRs (for idiv, shifts, call returns and
+ * parallel-move cycle breaking); the other 11 GPRs (RBX, RSI, RDI, R8..R15) are allocatable. For
+ * FLOAT and DOUBLE values, XMM0 and XMM1 stay reserved as scratch and XMM2..XMM15 (14 registers)
+ * are allocatable. Because Duke's runtime treats all GPRs and XMM registers as caller-saved and
+ * scans only rbp-relative stack slots at GC safepoints, values live across a call/clobber are
+ * assigned spill slots (reusing incoming parameter slots above rbp for parameters, and separating
+ * REF and VALUE spill slots for GC safety). Values live across a loop back-edge preemption poll
+ * stay in registers on the fast path and are saved on the cold path.
  */
 final class LinearScan {
 
     static final Reg[] ALLOCATABLE = {
             Reg.RBX, Reg.RSI, Reg.RDI,
             Reg.R8, Reg.R9, Reg.R10, Reg.R11, Reg.R12, Reg.R13, Reg.R14, Reg.R15
+    };
+
+    static final int[] ALLOCATABLE_XMM = {
+            2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
     };
 
     record Allocation(
@@ -48,6 +54,7 @@ final class LinearScan {
         int end;
         boolean mustSpill;
         Reg reg;
+        int xmm = -1;
         int spillSlot = -1;
 
         Interval(Value value, int start, int end) {
@@ -256,9 +263,14 @@ final class LinearScan {
 
         // 5. Linear scan over sorted intervals.
         List<Interval> activeReg = new ArrayList<>();
+        List<Interval> activeXmm = new ArrayList<>();
         List<Interval> activeSpillRef = new ArrayList<>();
         List<Interval> activeSpillVal = new ArrayList<>();
         Deque<Reg> freeRegs = new ArrayDeque<>(List.of(ALLOCATABLE));
+        Deque<Integer> freeXmms = new ArrayDeque<>();
+        for (int x : ALLOCATABLE_XMM) {
+            freeXmms.addLast(x);
+        }
         Deque<Integer> freeRefSlots = new ArrayDeque<>();
         Deque<Integer> freeValSlots = new ArrayDeque<>();
 
@@ -271,12 +283,41 @@ final class LinearScan {
                 }
                 return false;
             });
+            activeXmm.removeIf(iv -> {
+                if (iv.end <= cur.start) {
+                    freeXmms.addFirst(iv.xmm);
+                    return true;
+                }
+                return false;
+            });
             // Expire finished spill intervals.
             expireSpills(activeSpillRef, freeRefSlots, cur.start);
             expireSpills(activeSpillVal, freeValSlots, cur.start);
 
             if (cur.mustSpill) {
                 nextFrameSlot = assignSpill(fn, cur, activeSpillRef, activeSpillVal, freeRefSlots, freeValSlots, nextFrameSlot);
+                continue;
+            }
+            if (cur.value.type.isFloat()) {
+                if (!freeXmms.isEmpty()) {
+                    int chosen = pickXmm(cur.value, freeXmms);
+                    cur.xmm = chosen;
+                    cur.value.location = new XmmLoc(chosen);
+                    propagateXmmHint(cur.value, chosen);
+                    insertByEnd(activeXmm, cur);
+                } else {
+                    Interval spill = activeXmm.getLast();
+                    if (spill.end > cur.end) {
+                        cur.xmm = spill.xmm;
+                        cur.value.location = new XmmLoc(cur.xmm);
+                        activeXmm.removeLast();
+                        insertByEnd(activeXmm, cur);
+                        spill.xmm = -1;
+                        nextFrameSlot = assignSpill(fn, spill, activeSpillRef, activeSpillVal, freeRefSlots, freeValSlots, nextFrameSlot);
+                    } else {
+                        nextFrameSlot = assignSpill(fn, cur, activeSpillRef, activeSpillVal, freeRefSlots, freeValSlots, nextFrameSlot);
+                    }
+                }
                 continue;
             }
             if (!freeRegs.isEmpty()) {
@@ -380,7 +421,7 @@ final class LinearScan {
             case "copyMemory", "fillMemory", "zeroMemoryWords", "loadSegments",
                     "cpuid", "syscall", "switchStack", "enterUser", "enterUserWith",
                     "copyUserMemory", "loadUserInt", "cloneThread",
-                    "leaveUser", "resumeAt" -> true;
+                    "leaveUser", "resumeAt", "fxrstor" -> true;
             case "interruptStubs" -> needsInitCheck(program, fn, Compiler.INTERRUPTS);
             default -> false;
         };
@@ -454,6 +495,23 @@ final class LinearScan {
             for (Value in : v.phi.inputs.values()) {
                 if (in.hint == null) {
                     in.hint = reg;
+                }
+            }
+        }
+    }
+
+    private static int pickXmm(Value v, Deque<Integer> freeXmms) {
+        if (v.xmmHint >= 0 && freeXmms.remove(v.xmmHint)) {
+            return v.xmmHint;
+        }
+        return freeXmms.removeFirst();
+    }
+
+    private static void propagateXmmHint(Value v, int xmm) {
+        if (v.phi != null) {
+            for (Value in : v.phi.inputs.values()) {
+                if (in.xmmHint < 0) {
+                    in.xmmHint = xmm;
                 }
             }
         }

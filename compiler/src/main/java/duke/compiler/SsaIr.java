@@ -36,6 +36,10 @@ final class SsaIr {
             this.jvmSlots = jvmSlots;
         }
 
+        boolean isFloat() {
+            return this == FLOAT || this == DOUBLE;
+        }
+
         static Type from(TypeKind kind) {
             return switch (kind) {
                 case BOOLEAN, BYTE, SHORT, CHAR, INT -> INT;
@@ -117,13 +121,20 @@ final class SsaIr {
         THROW
     }
 
-    /** Storage assigned by linear scan: a GPR or an rbp-relative stack slot. */
-    sealed interface Location permits RegLoc, SpillLoc {}
+    /** Storage assigned by linear scan: a GPR, an XMM register, or an rbp-relative stack slot. */
+    sealed interface Location permits RegLoc, XmmLoc, SpillLoc {}
 
     record RegLoc(Reg reg) implements Location {
         @Override
         public String toString() {
             return reg.name();
+        }
+    }
+
+    record XmmLoc(int xmm) implements Location {
+        @Override
+        public String toString() {
+            return "xmm" + xmm;
         }
     }
 
@@ -146,6 +157,8 @@ final class SsaIr {
         Location location;
         /** Preferred register hint (for phi coalescing). */
         Reg hint;
+        /** Preferred XMM register hint (for float/double phi coalescing), or -1 if none. */
+        int xmmHint = -1;
 
         Value(int id, Type type, Insn def, Phi phi, int paramSlot) {
             this.id = id;

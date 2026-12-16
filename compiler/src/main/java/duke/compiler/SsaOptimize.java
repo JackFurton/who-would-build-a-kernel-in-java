@@ -276,7 +276,8 @@ final class SsaOptimize {
                     }
                     same = in;
                 }
-                if (trivial && same != null && same.type.ref == phi.result.type.ref) {
+                if (trivial && same != null && same.type.ref == phi.result.type.ref
+                        && same.type.isFloat() == phi.result.type.isFloat()) {
                     replacements.put(phi.result, same);
                     it.remove();
                 }
@@ -294,8 +295,11 @@ final class SsaOptimize {
         boolean changed = false;
         for (Block b : fn.blocks) {
             for (Insn ins : b.insns) {
-                // Propagate same-GC-kind COPYs (e.g. doubleToRawLongBits / floatToRawIntBits).
-                if (ins.op == Op.COPY && ins.result.type.ref == ins.args[0].type.ref) {
+                // Propagate COPYs only when both sides share the same GC kind and register class;
+                // cross-class bit casts (doubleToRawLongBits / longBitsToDouble / floatToRawIntBits /
+                // intBitsToFloat) must remain explicit transfers between GPR and XMM.
+                if (ins.op == Op.COPY && ins.result.type.ref == ins.args[0].type.ref
+                        && ins.result.type.isFloat() == ins.args[0].type.isFloat()) {
                     replacements.put(ins.result, ins.args[0]);
                     continue;
                 }

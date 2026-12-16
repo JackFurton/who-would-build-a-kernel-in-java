@@ -19,6 +19,7 @@ import duke.compiler.SsaIr.RegLoc;
 import duke.compiler.SsaIr.SpillLoc;
 import duke.compiler.SsaIr.Type;
 import duke.compiler.SsaIr.Value;
+import duke.compiler.SsaIr.XmmLoc;
 import duke.compiler.asm.Cond;
 import duke.compiler.asm.Mem;
 import duke.compiler.asm.Reg;
@@ -116,6 +117,8 @@ final class SsaMethodCompiler {
         for (Value p : fn.params) {
             if (p.location instanceof RegLoc(Reg r)) {
                 a.load(8, false, r, Mem.at(RBP, LinearScan.paramOffset(fn.argSlots, p.paramSlot)));
+            } else if (p.location instanceof XmmLoc(int x)) {
+                a.loadXmm(p.type.wide, x, Mem.at(RBP, LinearScan.paramOffset(fn.argSlots, p.paramSlot)));
             }
         }
 
@@ -239,20 +242,28 @@ final class SsaMethodCompiler {
             case CONST_INT, CONST_LONG, CONST_FLOAT, CONST_DOUBLE, CONST_NULL, CONST_STRING, CONST_CLASS -> {
                 // Rematerialized on demand at uses and phi moves.
             }
-            case COPY -> {
-                loadTo(ins.args[0], dstReg(ins.result, RAX));
-                finishDst(ins.result, dstReg(ins.result, RAX));
-            }
+            case COPY -> emitCopy(ins);
             case LOAD_LOCAL -> {
                 int off = fn.handlerLocalOffsets.get(new HandlerLocal(ins.localSlot, ins.localIsRef));
-                Reg d = dstReg(ins.result, RAX);
-                a.load(8, false, d, Mem.at(RBP, off));
-                finishDst(ins.result, d);
+                if (ins.result.type.isFloat()) {
+                    int d = dstXmm(ins.result, 0);
+                    a.loadXmm(ins.result.type.wide, d, Mem.at(RBP, off));
+                    finishXmmDst(ins.result, d);
+                } else {
+                    Reg d = dstReg(ins.result, RAX);
+                    a.load(8, false, d, Mem.at(RBP, off));
+                    finishDst(ins.result, d);
+                }
             }
             case STORE_LOCAL -> {
                 int off = fn.handlerLocalOffsets.get(new HandlerLocal(ins.localSlot, ins.localIsRef));
-                Reg s = regOf(ins.args[0], RAX);
-                a.store(8, Mem.at(RBP, off), s);
+                if (ins.args[0].type.isFloat()) {
+                    int s = xmmOf(ins.args[0], 0, RAX);
+                    a.storeXmm(ins.args[0].type.wide, Mem.at(RBP, off), s);
+                } else {
+                    Reg s = regOf(ins.args[0], RAX);
+                    a.store(8, Mem.at(RBP, off), s);
+                }
             }
             case CATCH_EXCEPTION -> {
                 Reg d = dstReg(ins.result, RAX);
@@ -286,28 +297,26 @@ final class SsaMethodCompiler {
             case LUSHR -> emitShift(Shift.SHR, true, ins);
             case LCMP -> emitLcmp(ins);
 
-            case FADD -> emitFloatBinary(Sse.ADD, false, ins);
-            case FSUB -> emitFloatBinary(Sse.SUB, false, ins);
-            case FMUL -> emitFloatBinary(Sse.MUL, false, ins);
-            case FDIV -> emitFloatBinary(Sse.DIV, false, ins);
-            case DADD -> emitFloatBinary(Sse.ADD, true, ins);
-            case DSUB -> emitFloatBinary(Sse.SUB, true, ins);
-            case DMUL -> emitFloatBinary(Sse.MUL, true, ins);
-            case DDIV -> emitFloatBinary(Sse.DIV, true, ins);
+            case FADD -> emitFloatBinary(Sse.ADD, false, true, ins);
+            case FSUB -> emitFloatBinary(Sse.SUB, false, false, ins);
+            case FMUL -> emitFloatBinary(Sse.MUL, false, true, ins);
+            case FDIV -> emitFloatBinary(Sse.DIV, false, false, ins);
+            case DADD -> emitFloatBinary(Sse.ADD, true, true, ins);
+            case DSUB -> emitFloatBinary(Sse.SUB, true, false, ins);
+            case DMUL -> emitFloatBinary(Sse.MUL, true, true, ins);
+            case DDIV -> emitFloatBinary(Sse.DIV, true, false, ins);
             case FREM -> emitFloatRem(false, ins);
             case DREM -> emitFloatRem(true, ins);
             case FNEG -> {
-                Reg d = dstReg(ins.result, RAX);
-                loadTo(ins.args[0], d);
-                a.aluImm(Alu.XOR, false, d, Integer.MIN_VALUE);
-                finishDst(ins.result, d);
+                loadTo(ins.args[0], RAX);
+                a.aluImm(Alu.XOR, false, RAX, Integer.MIN_VALUE);
+                storeFrom(RAX, ins.result);
             }
             case DNEG -> {
-                Reg d = dstReg(ins.result, RAX);
-                loadTo(ins.args[0], d);
+                loadTo(ins.args[0], RAX);
                 a.movImm64(RCX, Long.MIN_VALUE);
-                a.alu(Alu.XOR, true, d, RCX);
-                finishDst(ins.result, d);
+                a.alu(Alu.XOR, true, RAX, RCX);
+                storeFrom(RAX, ins.result);
             }
             case FCMPL -> emitFloatCompare(false, -1, ins);
             case FCMPG -> emitFloatCompare(false, 1, ins);
@@ -347,19 +356,16 @@ final class SsaMethodCompiler {
                 boolean wide = ins.op == Op.L2F || ins.op == Op.L2D;
                 boolean dbl = ins.op == Op.I2D || ins.op == Op.L2D;
                 Reg s = regOf(ins.args[0], RAX);
-                a.cvtsi2s(dbl, wide, 0, s);
-                Reg d = dstReg(ins.result, RAX);
-                a.movFromXmm(dbl, d, 0);
-                finishDst(ins.result, d);
+                int d = dstXmm(ins.result, 0);
+                a.cvtsi2s(dbl, wide, d, s);
+                finishXmmDst(ins.result, d);
             }
             case F2D, D2F -> {
                 boolean fromDouble = ins.op == Op.D2F;
-                Reg s = regOf(ins.args[0], RAX);
-                a.movToXmm(fromDouble, 0, s);
-                a.cvts2s(fromDouble, 0, 0);
-                Reg d = dstReg(ins.result, RAX);
-                a.movFromXmm(!fromDouble, d, 0);
-                finishDst(ins.result, d);
+                int sx = xmmOf(ins.args[0], 0, RAX);
+                int d = dstXmm(ins.result, 0);
+                a.cvts2s(fromDouble, d, sx);
+                finishXmmDst(ins.result, d);
             }
             case F2I -> emitFloatToInt(false, false, ins);
             case F2L -> emitFloatToInt(false, true, ins);
@@ -592,22 +598,55 @@ final class SsaMethodCompiler {
 
     // ── Float / double ────────────────────────────────────────────────────────
 
-    private void emitFloatBinary(Sse op, boolean dbl, Insn ins) {
-        Reg ra = regOf(ins.args[0], RAX);
-        Reg rb = regOf(ins.args[1], RCX);
-        a.movToXmm(dbl, 0, ra);
-        a.movToXmm(dbl, 1, rb);
-        a.sse(op, dbl, 0, 1);
-        Reg d = dstReg(ins.result, RAX);
-        a.movFromXmm(dbl, d, 0);
-        finishDst(ins.result, d);
+    private void emitCopy(Insn ins) {
+        Value src = ins.args[0];
+        Value dst = ins.result;
+        if (dst.type.isFloat()) {
+            if (src.type.isFloat()) {
+                int d = dstXmm(dst, 0);
+                loadToXmm(src, d, RAX);
+                finishXmmDst(dst, d);
+            } else {
+                Reg s = regOf(src, RAX);
+                storeFrom(s, dst);
+            }
+        } else {
+            Reg d = dstReg(dst, RAX);
+            loadTo(src, d);
+            finishDst(dst, d);
+        }
+    }
+
+    private void emitFloatBinary(Sse op, boolean dbl, boolean commutative, Insn ins) {
+        Value lhs = ins.args[0];
+        Value rhs = ins.args[1];
+        int d = dstXmm(ins.result, 0);
+        // Avoid clobbering rhs if rhs happens to live in d.
+        if (rhs.location instanceof XmmLoc(int rx) && rx == d) {
+            if (commutative) {
+                int lx = xmmOf(lhs, 1, RAX);
+                a.sse(op, dbl, d, lx);
+                finishXmmDst(ins.result, d);
+                return;
+            }
+            a.movXmm(1, rx);
+            loadToXmm(lhs, d, RAX);
+            a.sse(op, dbl, d, 1);
+            finishXmmDst(ins.result, d);
+            return;
+        }
+        loadToXmm(lhs, d, RAX);
+        int rx = xmmOf(rhs, 1, RAX);
+        a.sse(op, dbl, d, rx);
+        finishXmmDst(ins.result, d);
     }
 
     private void emitFloatRem(boolean dbl, Insn ins) {
-        loadTo(ins.args[1], RCX);
-        loadTo(ins.args[0], RAX);
-        a.push(RCX);
-        a.push(RAX);
+        a.aluImm(Alu.SUB, true, RSP, 16);
+        int xb = xmmOf(ins.args[1], 0, RAX);
+        a.storeXmm(dbl, Mem.at(RSP, 8), xb);
+        int xa = xmmOf(ins.args[0], 0, RAX);
+        a.storeXmm(dbl, Mem.at(RSP), xa);
         a.fld(dbl, Mem.at(RSP, 8));
         a.fld(dbl, Mem.at(RSP));
         X64.Label partial = new X64.Label();
@@ -618,19 +657,18 @@ final class SsaMethodCompiler {
         a.jccShort(Cond.NE, partial);
         a.fstp(1);
         a.fstp(dbl, Mem.at(RSP));
-        a.pop(RAX);
-        a.aluImm(Alu.ADD, true, RSP, 8);
-        storeFrom(RAX, ins.result);
+        int d = dstXmm(ins.result, 0);
+        a.loadXmm(dbl, d, Mem.at(RSP));
+        a.aluImm(Alu.ADD, true, RSP, 16);
+        finishXmmDst(ins.result, d);
     }
 
     private void emitFloatCompare(boolean dbl, int ifNaN, Insn ins) {
-        Reg ra = regOf(ins.args[0], RAX);
-        Reg rb = regOf(ins.args[1], RCX);
-        a.movToXmm(dbl, 0, ra);
-        a.movToXmm(dbl, 1, rb);
+        int xa = xmmOf(ins.args[0], 0, RAX);
+        int xb = xmmOf(ins.args[1], 1, RAX);
         a.alu(Alu.XOR, false, RAX, RAX);
         a.alu(Alu.XOR, false, RCX, RCX);
-        a.ucomis(dbl, 0, 1);
+        a.ucomis(dbl, xa, xb);
         X64.Label unordered = new X64.Label();
         X64.Label done = new X64.Label();
         a.jccShort(Cond.P, unordered);
@@ -645,9 +683,8 @@ final class SsaMethodCompiler {
     }
 
     private void emitFloatToInt(boolean dbl, boolean wide, Insn ins) {
-        loadTo(ins.args[0], RCX);
-        a.movToXmm(dbl, 0, RCX);
-        a.cvtts2si(dbl, wide, RAX, 0);
+        int sx = xmmOf(ins.args[0], 0, RAX);
+        a.cvtts2si(dbl, wide, RAX, sx);
         X64.Label done = new X64.Label();
         if (wide) {
             a.movImm64(RDX, Long.MIN_VALUE);
@@ -657,8 +694,9 @@ final class SsaMethodCompiler {
         }
         a.jccShort(Cond.NE, done);
         X64.Label nan = new X64.Label();
-        a.ucomis(dbl, 0, 0);
+        a.ucomis(dbl, sx, sx);
         a.jccShort(Cond.P, nan);
+        a.movFromXmm(dbl, RCX, sx);
         a.test(dbl, RCX, RCX);
         a.jccShort(Cond.S, done);
         a.aluImm(Alu.SUB, wide, RAX, 1);
@@ -674,6 +712,12 @@ final class SsaMethodCompiler {
     private void emitGetStatic(Insn ins) {
         ClassPool.ResolvedField field = (ClassPool.ResolvedField) ins.extra;
         ensureInitialized(field.ownerName(), ins);
+        if (ins.result.type.isFloat()) {
+            int d = dstXmm(ins.result, 0);
+            a.loadXmm(ins.result.type.wide, d, Mem.rip(program.requireStatic(field)));
+            finishXmmDst(ins.result, d);
+            return;
+        }
         int width = Layouts.width(ins.descriptor);
         boolean signed = Layouts.signed(ins.descriptor);
         Reg d = dstReg(ins.result, RAX);
@@ -684,6 +728,11 @@ final class SsaMethodCompiler {
     private void emitPutStatic(Insn ins) {
         ClassPool.ResolvedField field = (ClassPool.ResolvedField) ins.extra;
         ensureInitialized(field.ownerName(), ins);
+        if (ins.args[0].type.isFloat() && !ins.args[0].isRematerializable()) {
+            int sx = xmmOf(ins.args[0], 0, RAX);
+            a.storeXmm(ins.args[0].type.wide, Mem.rip(program.requireStatic(field)), sx);
+            return;
+        }
         int width = Layouts.width(ins.descriptor);
         Reg v = regOf(ins.args[0], RAX);
         a.store(width, Mem.rip(program.requireStatic(field)), v);
@@ -692,12 +741,18 @@ final class SsaMethodCompiler {
     private void emitGetField(Insn ins) {
         ClassPool.ResolvedField field = (ClassPool.ResolvedField) ins.extra;
         int offset = program.layouts().of(field.ownerName()).offsetOf(field.name());
-        int width = Layouts.width(ins.descriptor);
-        boolean signed = Layouts.signed(ins.descriptor);
         Reg obj = regOf(ins.args[0], RAX);
         if (!ins.nonNull) {
             nullCheck(obj, ins);
         }
+        if (ins.result.type.isFloat()) {
+            int d = dstXmm(ins.result, 0);
+            a.loadXmm(ins.result.type.wide, d, Mem.at(obj, offset));
+            finishXmmDst(ins.result, d);
+            return;
+        }
+        int width = Layouts.width(ins.descriptor);
+        boolean signed = Layouts.signed(ins.descriptor);
         Reg d = dstReg(ins.result, RAX);
         a.load(width, signed, d, Mem.at(obj, offset));
         finishDst(ins.result, d);
@@ -706,11 +761,16 @@ final class SsaMethodCompiler {
     private void emitPutField(Insn ins) {
         ClassPool.ResolvedField field = (ClassPool.ResolvedField) ins.extra;
         int offset = program.layouts().of(field.ownerName()).offsetOf(field.name());
-        int width = Layouts.width(ins.descriptor);
         Reg obj = regOf(ins.args[0], RAX);
         if (!ins.nonNull) {
             nullCheck(obj, ins);
         }
+        if (ins.args[1].type.isFloat() && !ins.args[1].isRematerializable()) {
+            int sx = xmmOf(ins.args[1], 0, RDX);
+            a.storeXmm(ins.args[1].type.wide, Mem.at(obj, offset), sx);
+            return;
+        }
+        int width = Layouts.width(ins.descriptor);
         Reg val = regOf(ins.args[1], RDX);
         a.store(width, Mem.at(obj, offset), val);
     }
@@ -720,6 +780,12 @@ final class SsaMethodCompiler {
         loadTo(ins.args[0], RAX);
         loadTo(ins.args[1], RCX);
         checkedArrayAccess(ins);
+        if (ins.result.type.isFloat()) {
+            int d = dstXmm(ins.result, 0);
+            a.loadXmm(ins.result.type.wide, d, Mem.at(RAX, RCX, width, Layouts.ARRAY_DATA_OFFSET));
+            finishXmmDst(ins.result, d);
+            return;
+        }
         Reg d = dstReg(ins.result, RAX);
         a.load(width, ins.typeKind == TypeKind.BYTE || ins.typeKind == TypeKind.SHORT, d,
                 Mem.at(RAX, RCX, width, Layouts.ARRAY_DATA_OFFSET));
@@ -734,6 +800,11 @@ final class SsaMethodCompiler {
         loadTo(ins.args[0], RAX);
         loadTo(ins.args[1], RCX);
         checkedArrayAccess(ins);
+        if (ins.args[2].type.isFloat() && !ins.args[2].isRematerializable()) {
+            int sx = xmmOf(ins.args[2], 0, RDX);
+            a.storeXmm(ins.args[2].type.wide, Mem.at(RAX, RCX, width, Layouts.ARRAY_DATA_OFFSET), sx);
+            return;
+        }
         Reg val = regOf(ins.args[2], RDX);
         a.store(width, Mem.at(RAX, RCX, width, Layouts.ARRAY_DATA_OFFSET), val);
     }
@@ -1158,25 +1229,44 @@ final class SsaMethodCompiler {
         program.requireStackOverflowStub();
         X64.Label ok = new X64.Label();
         a.aluImm(Alu.CMP, true, Compiler.STACK_LIMIT, Compiler.PREEMPT);
-        a.jccShort(Cond.NE, ok);
 
         List<Value> live = alloc.liveBefore().get(ins);
         List<Reg> savedRegs = new ArrayList<>();
+        List<Integer> savedXmms = new ArrayList<>();
         List<Integer> pushedRefOffsets = new ArrayList<>();
         if (live != null) {
             Set<Reg> seen = new LinkedHashSet<>();
+            Set<Integer> seenXmms = new LinkedHashSet<>();
             for (Value v : live) {
                 if (v.location instanceof RegLoc(Reg r) && seen.add(r)) {
-                    a.push(r);
                     savedRegs.add(r);
                     if (v.type.ref) {
                         pushedRefOffsets.add(-8 * (fn.frameSlots + savedRegs.size()));
                     }
+                } else if (v.location instanceof XmmLoc(int x) && seenXmms.add(x)) {
+                    savedXmms.add(x);
                 }
             }
         }
+        int maxColdBytes = savedRegs.size() * 4 + savedXmms.size() * 12 + 5;
+        if (maxColdBytes <= 127) {
+            a.jccShort(Cond.NE, ok);
+        } else {
+            a.jcc(Cond.NE, ok);
+        }
+        for (Reg r : savedRegs) {
+            a.push(r);
+        }
+        for (int x : savedXmms) {
+            a.movFromXmm(true, RAX, x);
+            a.push(RAX);
+        }
         a.call(Compiler.STACK_OVERFLOW);
         recordSafepoint(live, ins.handlerRefLocals, pushedRefOffsets);
+        for (int i = savedXmms.size() - 1; i >= 0; i--) {
+            a.pop(RAX);
+            a.movToXmm(true, savedXmms.get(i), RAX);
+        }
         for (int i = savedRegs.size() - 1; i >= 0; i--) {
             a.pop(savedRegs.get(i));
         }
@@ -1188,10 +1278,12 @@ final class SsaMethodCompiler {
     private static final class PendingMove {
         final Location dst;
         Location src;
+        final boolean dbl;
 
-        PendingMove(Location dst, Location src) {
+        PendingMove(Location dst, Location src, boolean dbl) {
             this.dst = dst;
             this.src = src;
+            this.dbl = dbl;
         }
     }
 
@@ -1210,7 +1302,7 @@ final class SsaMethodCompiler {
             if (src.isRematerializable()) {
                 constMoves.add(Map.entry(dst, src));
             } else if (!dst.equals(src.location)) {
-                regMoves.add(new PendingMove(dst, src.location));
+                regMoves.add(new PendingMove(dst, src.location, phi.result.type.wide));
             }
         }
         // Emit non-constant parallel moves first (before constants can overwrite read locations).
@@ -1230,16 +1322,23 @@ final class SsaMethodCompiler {
                 }
             }
             if (ready != null) {
-                emitMoveLoc(ready.dst, ready.src);
+                emitMoveLoc(ready.dst, ready.src, ready.dbl);
                 regMoves.remove(ready);
             } else {
-                // Pure cycle: save one dst into RAX and rewrite all reads of it to RAX.
+                // Pure cycle: save one dst into RAX (or xmm0 for XMM cycles) and rewrite reads of it.
                 PendingMove victim = regMoves.getFirst();
                 Location saved = victim.dst;
-                loadLoc(saved, RAX);
+                Location scratch;
+                if (saved instanceof XmmLoc(int sx)) {
+                    a.movXmm(0, sx);
+                    scratch = new XmmLoc(0);
+                } else {
+                    loadLoc(saved, RAX, victim.dbl);
+                    scratch = new RegLoc(RAX);
+                }
                 for (PendingMove o : regMoves) {
                     if (o.src.equals(saved)) {
-                        o.src = new RegLoc(RAX);
+                        o.src = scratch;
                     }
                 }
             }
@@ -1250,45 +1349,67 @@ final class SsaMethodCompiler {
             Value src = e.getValue();
             if (dst instanceof RegLoc(Reg r)) {
                 loadTo(src, r);
+            } else if (dst instanceof XmmLoc(int x)) {
+                loadToXmm(src, x, RAX);
             } else {
                 loadTo(src, RAX);
-                storeLoc(RAX, dst);
+                storeLoc(RAX, dst, src.type.wide);
             }
         }
     }
 
-    private void emitMoveLoc(Location dst, Location src) {
+    private void emitMoveLoc(Location dst, Location src, boolean dbl) {
         if (dst.equals(src)) {
             return;
         }
-        if (dst instanceof RegLoc(Reg dr) && src instanceof RegLoc(Reg sr)) {
-            a.mov(dr, sr);
-        } else if (dst instanceof RegLoc(Reg dr) && src instanceof SpillLoc(int off)) {
-            a.load(8, false, dr, Mem.at(RBP, off));
-        } else if (dst instanceof SpillLoc(int off) && src instanceof RegLoc(Reg sr)) {
-            a.store(8, Mem.at(RBP, off), sr);
-        } else if (dst instanceof SpillLoc(int doff) && src instanceof SpillLoc(int soff)) {
-            // Use RCX so RAX remains safe during cycle-breaking.
-            a.load(8, false, RCX, Mem.at(RBP, soff));
-            a.store(8, Mem.at(RBP, doff), RCX);
+        if (dst instanceof RegLoc(Reg dr)) {
+            if (src instanceof RegLoc(Reg sr)) {
+                a.mov(dr, sr);
+            } else if (src instanceof SpillLoc(int off)) {
+                a.load(8, false, dr, Mem.at(RBP, off));
+            } else if (src instanceof XmmLoc(int sx)) {
+                a.movFromXmm(dbl, dr, sx);
+            }
+        } else if (dst instanceof XmmLoc(int dx)) {
+            if (src instanceof XmmLoc(int sx)) {
+                a.movXmm(dx, sx);
+            } else if (src instanceof SpillLoc(int off)) {
+                a.loadXmm(dbl, dx, Mem.at(RBP, off));
+            } else if (src instanceof RegLoc(Reg sr)) {
+                a.movToXmm(dbl, dx, sr);
+            }
+        } else if (dst instanceof SpillLoc(int doff)) {
+            if (src instanceof RegLoc(Reg sr)) {
+                a.store(8, Mem.at(RBP, doff), sr);
+            } else if (src instanceof XmmLoc(int sx)) {
+                a.storeXmm(dbl, Mem.at(RBP, doff), sx);
+            } else if (src instanceof SpillLoc(int soff)) {
+                // Use RCX so RAX and xmm0 remain safe during cycle-breaking.
+                a.load(8, false, RCX, Mem.at(RBP, soff));
+                a.store(8, Mem.at(RBP, doff), RCX);
+            }
         }
     }
 
-    private void loadLoc(Location loc, Reg dst) {
+    private void loadLoc(Location loc, Reg dst, boolean dbl) {
         if (loc instanceof RegLoc(Reg r)) {
             if (r != dst) {
                 a.mov(dst, r);
             }
+        } else if (loc instanceof XmmLoc(int x)) {
+            a.movFromXmm(dbl, dst, x);
         } else if (loc instanceof SpillLoc(int off)) {
             a.load(8, false, dst, Mem.at(RBP, off));
         }
     }
 
-    private void storeLoc(Reg src, Location loc) {
+    private void storeLoc(Reg src, Location loc, boolean dbl) {
         if (loc instanceof RegLoc(Reg r)) {
             if (r != src) {
                 a.mov(r, src);
             }
+        } else if (loc instanceof XmmLoc(int x)) {
+            a.movToXmm(dbl, x, src);
         } else if (loc instanceof SpillLoc(int off)) {
             a.store(8, Mem.at(RBP, off), src);
         }
@@ -1322,12 +1443,10 @@ final class SsaMethodCompiler {
             }
             case "fillMemory" -> emitFillMemory(args);
             case "sqrt" -> {
-                Reg s = regOf(args[0], RAX);
-                a.movToXmm(true, 0, s);
-                a.sse(Sse.SQRT, true, 0, 0);
-                Reg d = dstReg(ins.result, RAX);
-                a.movFromXmm(true, d, 0);
-                finishDst(ins.result, d);
+                int sx = xmmOf(args[0], 0, RAX);
+                int d = dstXmm(ins.result, 0);
+                a.sse(Sse.SQRT, true, d, sx);
+                finishXmmDst(ins.result, d);
             }
             case "heapArenaStart" -> {
                 Reg d = dstReg(ins.result, RAX);
@@ -1816,11 +1935,73 @@ final class SsaMethodCompiler {
                 default -> { }
             }
         }
-        loadLoc(v.location, dst);
+        if (v.type == Type.FLOAT && v.location instanceof SpillLoc(int off)) {
+            a.load(4, false, dst, Mem.at(RBP, off));
+            return;
+        }
+        loadLoc(v.location, dst, v.type.wide);
     }
 
     private void storeFrom(Reg src, Value dst) {
-        storeLoc(src, dst.location);
+        storeLoc(src, dst.location, dst.type.wide);
+    }
+
+    private void loadToXmm(Value v, int dst, Reg gprScratch) {
+        if (v.def != null) {
+            switch (v.def.op) {
+                case CONST_FLOAT -> {
+                    int bits = (int) v.def.imm;
+                    if (bits == 0) {
+                        a.xorXmm(dst, dst);
+                    } else {
+                        a.movImm32(gprScratch, bits);
+                        a.movToXmm(false, dst, gprScratch);
+                    }
+                    return;
+                }
+                case CONST_DOUBLE -> {
+                    long bits = v.def.imm;
+                    if (bits == 0L) {
+                        a.xorXmm(dst, dst);
+                    } else {
+                        a.movImm64(gprScratch, bits);
+                        a.movToXmm(true, dst, gprScratch);
+                    }
+                    return;
+                }
+                default -> { }
+            }
+        }
+        if (v.location instanceof XmmLoc(int x)) {
+            if (x != dst) {
+                a.movXmm(dst, x);
+            }
+        } else if (v.location instanceof SpillLoc(int off)) {
+            a.loadXmm(v.type.wide, dst, Mem.at(RBP, off));
+        } else {
+            throw new IllegalStateException("expected XMM or spill location for " + v + ", got " + v.location);
+        }
+    }
+
+    private int xmmOf(Value v, int scratch, Reg gprScratch) {
+        if (v.location instanceof XmmLoc(int x)) {
+            return x;
+        }
+        loadToXmm(v, scratch, gprScratch);
+        return scratch;
+    }
+
+    private int dstXmm(Value dst, int scratch) {
+        if (dst.location instanceof XmmLoc(int x)) {
+            return x;
+        }
+        return scratch;
+    }
+
+    private void finishXmmDst(Value dst, int used) {
+        if (dst.location instanceof SpillLoc(int off)) {
+            a.storeXmm(dst.type.wide, Mem.at(RBP, off), used);
+        }
     }
 
     private Reg regOf(Value v, Reg scratch) {

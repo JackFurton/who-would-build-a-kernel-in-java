@@ -476,6 +476,28 @@ public final class X64 {
         regOp(wide, false, xmm, dst.code(), 0x0F, 0x7E);
     }
 
+    /** {@code movaps dst, src}: copies all 128 bits without a partial-register dependency. */
+    public void movXmm(int dst, int src) {
+        regOp(false, false, dst, src, 0x0F, 0x28);
+    }
+
+    /** {@code xorps dst, src}: {@code xorXmm(x, x)} zeroes an xmm register (+0.0f / +0.0d). */
+    public void xorXmm(int dst, int src) {
+        regOp(false, false, dst, src, 0x0F, 0x57);
+    }
+
+    /** {@code movsd dst, [m]} when {@code dbl}, or {@code movss dst, [m]} for a 32-bit float. */
+    public void loadXmm(boolean dbl, int dst, Mem address) {
+        out.emit8(dbl ? 0xF2 : 0xF3);
+        memOp(false, false, dst, address, 0, 0x0F, 0x10);
+    }
+
+    /** {@code movsd [m], src} when {@code dbl}, or {@code movss [m], src} for a 32-bit float. */
+    public void storeXmm(boolean dbl, Mem address, int src) {
+        out.emit8(dbl ? 0xF2 : 0xF3);
+        memOp(false, false, src, address, 0, 0x0F, 0x11);
+    }
+
     /** {@code addsd dst, src} and the rest on doubles, or {@code addss} and the rest on floats; {@code sqrtsd} reads only src. */
     public void sse(Sse op, boolean dbl, int dst, int src) {
         out.emit8(dbl ? 0xF2 : 0xF3);
