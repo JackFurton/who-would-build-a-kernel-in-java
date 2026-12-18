@@ -369,8 +369,10 @@ final class LinearScan {
                     NEW_OBJECT, NEW_ARRAY, NEW_MULTI_ARRAY,
                     INSTANCEOF, CHECKCAST,
                     MONITOR_ENTER, MONITOR_EXIT,
-                    ARRAY_LOAD, ARRAY_STORE,
                     THROW, NULL_CHECK -> true;
+            case ARRAY_LOAD -> !ins.nonNull || !ins.inBounds;
+            case ARRAY_STORE -> ins.typeKind == java.lang.classfile.TypeKind.REFERENCE
+                    || !ins.nonNull || !ins.inBounds;
             case GETFIELD, PUTFIELD, ARRAY_LENGTH -> !ins.nonNull;
             case GETSTATIC, PUTSTATIC -> needsInitCheck(program, fn, ((ClassPool.ResolvedField) ins.extra).ownerName());
             case IDIV, IREM, LDIV, LREM -> !ins.nonZeroDivisor;
@@ -387,7 +389,10 @@ final class LinearScan {
             case NEW_OBJECT -> needsInitCheck(program, fn, ins.owner) || needsInitCheck(program, fn, HEAP);
             case NEW_ARRAY, NEW_MULTI_ARRAY -> needsInitCheck(program, fn, HEAP);
             case INSTANCEOF -> needsInitCheck(program, fn, TYPES);
-            case CHECKCAST, ARRAY_LOAD, ARRAY_STORE, NULL_CHECK -> true;
+            case CHECKCAST, NULL_CHECK -> true;
+            case ARRAY_LOAD -> !ins.nonNull || !ins.inBounds;
+            case ARRAY_STORE -> ins.typeKind == java.lang.classfile.TypeKind.REFERENCE
+                    || !ins.nonNull || !ins.inBounds;
             case GETFIELD, PUTFIELD, ARRAY_LENGTH, CALL_VIRTUAL, CALL_INTERFACE,
                     MONITOR_ENTER, MONITOR_EXIT -> !ins.nonNull;
             case CALL_SPECIAL -> !"<init>".equals(ins.name) && !ins.nonNull;

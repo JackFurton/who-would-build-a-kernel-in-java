@@ -9,17 +9,22 @@ import duke.compiler.SsaIr.Type;
 import duke.compiler.SsaIr.Value;
 import duke.compiler.asm.Cond;
 import java.lang.reflect.AccessFlag;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
- * Sound SSA cleanup and optimization passes: trivial phi elimination, constant folding, algebraic
- * identities, {@code lcmp + if*} branch fusion, and dead code elimination.
+ * Sound SSA optimization passes: trivial phi elimination, constant folding, algebraic identities,
+ * {@code lcmp + if*} branch fusion, dominator-tree GVN (CSE), null/divisor fact propagation,
+ * range-based array bounds-check elimination, and dead code elimination.
  */
 final class SsaOptimize {
 
@@ -27,6 +32,20 @@ final class SsaOptimize {
     }
 
     static void run(Function fn) {
+        if (fn.blocks.isEmpty()) {
+            return;
+        }
+        cleanup(fn);
+        DomTree dom = DomTree.build(fn);
+        if (gvn(fn, dom)) {
+            cleanup(fn);
+        }
+        markDivisorFacts(fn, dom);
+        markNullFacts(fn, dom);
+        markBoundsFacts(fn, dom);
+    }
+
+    private static void cleanup(Function fn) {
         boolean changed = true;
         while (changed) {
             changed = false;
@@ -34,52 +53,333 @@ final class SsaOptimize {
             changed |= foldConstantsAndFuse(fn);
             changed |= eliminateDeadCode(fn);
         }
-        markDivisorFacts(fn);
-        markNullFacts(fn);
     }
+
+    // ── Dominator tree (Cooper-Harvey-Kennedy with virtual super-root) ────────
+
+    /**
+     * Dominator forest over {@code fn.blocks}, rooted at a virtual super-root {@code root = n}
+     * whose children are the entry block and every exception handler block. Giving every handler
+     * block a virtual edge from {@code root} guarantees no facts from normal blocks are falsely
+     * assumed to dominate an asynchronous exception entry.
+     */
+    private static final class DomTree {
+        final int n;
+        final int root;
+        final int[] idom;
+        final List<List<Block>> children;
+
+        private DomTree(int n, int[] idom, List<List<Block>> children) {
+            this.n = n;
+            this.root = n;
+            this.idom = idom;
+            this.children = children;
+        }
+
+        static DomTree build(Function fn) {
+            int n = fn.blocks.size();
+            int root = n;
+            int total = n + 1;
+
+            // Iterative DFS postorder from virtual root -> entry (0) and all handler blocks.
+            boolean[] visited = new boolean[total];
+            List<Integer> postorder = new ArrayList<>(total);
+            Deque<Integer> nodeStack = new ArrayDeque<>();
+            Deque<Integer> idxStack = new ArrayDeque<>();
+            List<Integer> rootSuccs = new ArrayList<>();
+            rootSuccs.add(0);
+            for (Block b : fn.blocks) {
+                if (b.isHandler && b.id != 0) {
+                    rootSuccs.add(b.id);
+                }
+            }
+            visited[root] = true;
+            nodeStack.push(root);
+            idxStack.push(0);
+            while (!nodeStack.isEmpty()) {
+                int u = nodeStack.peek();
+                int idx = idxStack.pop();
+                if (u == root) {
+                    if (idx < rootSuccs.size()) {
+                        idxStack.push(idx + 1);
+                        int v = rootSuccs.get(idx);
+                        if (!visited[v]) {
+                            visited[v] = true;
+                            nodeStack.push(v);
+                            idxStack.push(0);
+                        }
+                    } else {
+                        nodeStack.pop();
+                        postorder.add(u);
+                    }
+                } else {
+                    List<Block> succs = fn.blocks.get(u).succs;
+                    if (idx < succs.size()) {
+                        idxStack.push(idx + 1);
+                        int v = succs.get(idx).id;
+                        if (!visited[v]) {
+                            visited[v] = true;
+                            nodeStack.push(v);
+                            idxStack.push(0);
+                        }
+                    } else {
+                        nodeStack.pop();
+                        postorder.add(u);
+                    }
+                }
+            }
+
+            int rpoCount = postorder.size();
+            int[] rpo = new int[rpoCount];
+            int[] rpoIdx = new int[total];
+            Arrays.fill(rpoIdx, -1);
+            for (int i = 0; i < rpoCount; i++) {
+                int node = postorder.get(rpoCount - 1 - i);
+                rpo[i] = node;
+                rpoIdx[node] = i;
+            }
+
+            int[] idom = new int[total];
+            Arrays.fill(idom, -1);
+            idom[root] = root;
+            boolean changed = true;
+            while (changed) {
+                changed = false;
+                for (int i = 1; i < rpoCount; i++) {
+                    int bId = rpo[i];
+                    Block b = fn.blocks.get(bId);
+                    int newIdom = -1;
+                    if (bId == 0 || b.isHandler) {
+                        newIdom = root;
+                    }
+                    for (Block p : b.preds) {
+                        if (idom[p.id] != -1) {
+                            newIdom = (newIdom == -1) ? p.id : intersect(idom, rpoIdx, p.id, newIdom);
+                        }
+                    }
+                    if (newIdom != -1 && idom[bId] != newIdom) {
+                        idom[bId] = newIdom;
+                        changed = true;
+                    }
+                }
+            }
+
+            List<List<Block>> children = new ArrayList<>(total);
+            for (int i = 0; i < total; i++) {
+                children.add(new ArrayList<>());
+            }
+            for (int i = 1; i < rpoCount; i++) {
+                int bId = rpo[i];
+                if (idom[bId] != -1) {
+                    children.get(idom[bId]).add(fn.blocks.get(bId));
+                }
+            }
+            return new DomTree(n, idom, children);
+        }
+
+        private static int intersect(int[] idom, int[] rpoIdx, int a, int b) {
+            while (a != b) {
+                while (rpoIdx[a] > rpoIdx[b]) {
+                    a = idom[a];
+                }
+                while (rpoIdx[b] > rpoIdx[a]) {
+                    b = idom[b];
+                }
+            }
+            return a;
+        }
+
+        boolean dominates(int a, int b) {
+            if (b < 0 || idom[b] == -1) {
+                return false;
+            }
+            int cur = b;
+            while (cur != a) {
+                if (cur == root || cur < 0) {
+                    return false;
+                }
+                cur = idom[cur];
+            }
+            return true;
+        }
+    }
+
+    // ── Dominator-tree GVN (CSE) ──────────────────────────────────────────────
+
+    private record ExprKey(Op op, Type type, Object extra, Object a0, Object a1) {}
+
+    private static boolean gvn(Function fn, DomTree dom) {
+        boolean isInit = "<init>".equals(fn.method.name());
+        Set<String> writtenFields = new HashSet<>();
+        for (Block b : fn.blocks) {
+            for (Insn ins : b.insns) {
+                if (ins.op == Op.PUTFIELD && ins.extra instanceof ClassPool.ResolvedField f) {
+                    writtenFields.add(f.ownerName() + "." + f.name());
+                }
+            }
+        }
+        Map<ExprKey, Value> table = new HashMap<>();
+        Map<Value, Value> replacements = new HashMap<>();
+        Set<Insn> redundant = new HashSet<>();
+        for (Block rootChild : dom.children.get(dom.root)) {
+            gvnBlock(fn, dom, rootChild, isInit, writtenFields, table, replacements, redundant);
+        }
+        if (replacements.isEmpty()) {
+            return false;
+        }
+        applyReplacements(fn, replacements);
+        for (Block b : fn.blocks) {
+            b.insns.removeIf(redundant::contains);
+        }
+        return true;
+    }
+
+    private static void gvnBlock(Function fn, DomTree dom, Block b, boolean isInit,
+            Set<String> writtenFields, Map<ExprKey, Value> table,
+            Map<Value, Value> replacements, Set<Insn> redundant) {
+        List<ExprKey> added = new ArrayList<>();
+        for (Insn ins : b.insns) {
+            if (ins.result == null || ins.result.isRematerializable()) {
+                continue;
+            }
+            // Fold ARRAY_LENGTH(NEW_ARRAY(len)) directly to len.
+            if (ins.op == Op.ARRAY_LENGTH) {
+                Value arr = resolve(ins.args[0], replacements);
+                if (arr.def != null && arr.def.op == Op.NEW_ARRAY) {
+                    Value len = resolve(arr.def.args[0], replacements);
+                    replacements.put(ins.result, len);
+                    redundant.add(ins);
+                    continue;
+                }
+            }
+            ExprKey key = gvnKey(ins, isInit, writtenFields, replacements);
+            if (key == null) {
+                continue;
+            }
+            Value existing = table.get(key);
+            if (existing != null) {
+                replacements.put(ins.result, existing);
+                redundant.add(ins);
+            } else {
+                table.put(key, ins.result);
+                added.add(key);
+            }
+        }
+        for (Block child : dom.children.get(b.id)) {
+            gvnBlock(fn, dom, child, isInit, writtenFields, table, replacements, redundant);
+        }
+        for (int i = added.size() - 1; i >= 0; i--) {
+            table.remove(added.get(i));
+        }
+    }
+
+    private static ExprKey gvnKey(Insn ins, boolean isInit, Set<String> writtenFields,
+            Map<Value, Value> replacements) {
+        return switch (ins.op) {
+            case IADD, IMUL, IAND, IOR, IXOR, LADD, LMUL, LAND, LOR, LXOR,
+                    FADD, FMUL, DADD, DMUL -> {
+                Object k0 = argKey(resolve(ins.args[0], replacements));
+                Object k1 = argKey(resolve(ins.args[1], replacements));
+                if (compareArgKey(k0, k1) > 0) {
+                    Object tmp = k0;
+                    k0 = k1;
+                    k1 = tmp;
+                }
+                yield new ExprKey(ins.op, ins.result.type, null, k0, k1);
+            }
+            case ISUB, ISHL, ISHR, IUSHR, LSUB, LSHL, LSHR, LUSHR, LCMP,
+                    FSUB, FDIV, FREM, FCMPL, FCMPG, DSUB, DDIV, DREM, DCMPL, DCMPG,
+                    IDIV, IREM, LDIV, LREM ->
+                    new ExprKey(ins.op, ins.result.type, null,
+                            argKey(resolve(ins.args[0], replacements)),
+                            argKey(resolve(ins.args[1], replacements)));
+            case INEG, LNEG, FNEG, DNEG,
+                    I2L, L2I, I2B, I2C, I2S,
+                    I2F, I2D, L2F, L2D, F2D, D2F, F2I, F2L, D2I, D2L,
+                    COPY, ARRAY_LENGTH ->
+                    new ExprKey(ins.op, ins.result.type, null,
+                            argKey(resolve(ins.args[0], replacements)), null);
+            case MAGIC -> "sqrt".equals(ins.name)
+                    ? new ExprKey(ins.op, ins.result.type, "sqrt",
+                            argKey(resolve(ins.args[0], replacements)), null)
+                    : null;
+            case GETFIELD -> {
+                if (isInit || !(ins.extra instanceof ClassPool.ResolvedField f)) {
+                    yield null;
+                }
+                if (!f.field().flags().has(AccessFlag.FINAL) || f.field().flags().has(AccessFlag.VOLATILE)) {
+                    yield null;
+                }
+                String fieldKey = f.ownerName() + "." + f.name();
+                if (writtenFields.contains(fieldKey)) {
+                    yield null;
+                }
+                yield new ExprKey(ins.op, ins.result.type, fieldKey,
+                        argKey(resolve(ins.args[0], replacements)), null);
+            }
+            default -> null;
+        };
+    }
+
+    private record ConstKey(Op op, long bits) {}
+
+    private static Object argKey(Value v) {
+        if (v.def != null) {
+            return switch (v.def.op) {
+                case CONST_INT, CONST_FLOAT -> new ConstKey(v.def.op, (int) v.def.imm);
+                case CONST_LONG, CONST_DOUBLE -> new ConstKey(v.def.op, v.def.imm);
+                case CONST_NULL -> Op.CONST_NULL;
+                default -> v.id;
+            };
+        }
+        return v.id;
+    }
+
+    private static int compareArgKey(Object a, Object b) {
+        if (Objects.equals(a, b)) {
+            return 0;
+        }
+        if (a instanceof Integer ia && b instanceof Integer ib) {
+            return Integer.compare(ia, ib);
+        }
+        if (a instanceof Integer) {
+            return -1;
+        }
+        if (b instanceof Integer) {
+            return 1;
+        }
+        return a.toString().compareTo(b.toString());
+    }
+
+    // ── Dominator-tree null-fact propagation ──────────────────────────────────
 
     /**
      * Propagates proven non-null SSA values ({@code this}, allocations, string/class constants,
-     * caught exceptions, dominating {@code != null} checks, and earlier dereferences in the same
-     * block) to remove redundant {@code NULL_CHECK}s and mark dereferences {@code nonNull}.
+     * caught exceptions, dominating {@code != null} checks, and dominating dereferences) down the
+     * dominator tree to remove redundant {@code NULL_CHECK}s and mark dereferences {@code nonNull}.
      */
-    private static void markNullFacts(Function fn) {
-        int n = fn.blocks.size();
-        if (n == 0) {
-            return;
-        }
-        Set<Value> alwaysNonNull = new HashSet<>();
+    private static void markNullFacts(Function fn, DomTree dom) {
+        Set<Value> nonNull = new HashSet<>();
         if (!fn.method.is(AccessFlag.STATIC) && !fn.params.isEmpty()) {
-            alwaysNonNull.add(fn.params.get(0));
+            nonNull.add(fn.params.get(0));
         }
         for (Block b : fn.blocks) {
             for (Insn ins : b.insns) {
                 if (ins.result != null && ins.isNonNullProducer()) {
-                    alwaysNonNull.add(ins.result);
+                    nonNull.add(ins.result);
                 }
             }
         }
-
-        List<Set<Value>> nonNull = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            nonNull.add(new HashSet<>());
+        for (Block rootChild : dom.children.get(dom.root)) {
+            markNullBlock(dom, rootChild, dom.root, nonNull);
         }
-        boolean changed = true;
-        while (changed) {
-            changed = false;
-            for (Block b : fn.blocks) {
-                if (b.preds.size() != 1) {
-                    continue;
-                }
-                Block p = b.preds.get(0);
-                if (p == b) {
-                    continue;
-                }
-                changed |= nonNull.get(b.id).addAll(nonNull.get(p.id));
-                Insn term = p.terminator();
-                if (term == null || term.target == term.fallthrough) {
-                    continue;
-                }
+    }
+
+    private static void markNullBlock(DomTree dom, Block b, int parentId, Set<Value> nonNull) {
+        List<Value> added = new ArrayList<>();
+        if (parentId != dom.root && b.preds.size() == 1 && b.preds.get(0).id == parentId) {
+            Insn term = b.preds.get(0).terminator();
+            if (term != null && term.target != term.fallthrough) {
                 Value tested = null;
                 Cond cmp = null;
                 if (term.op == Op.IF_NULL) {
@@ -96,47 +396,47 @@ final class SsaOptimize {
                 }
                 if (tested != null) {
                     Cond effective = (b == term.target) ? cmp : invertCond(cmp);
-                    if (effective == Cond.NE) {
-                        changed |= nonNull.get(b.id).add(tested);
+                    if (effective == Cond.NE && nonNull.add(tested)) {
+                        added.add(tested);
                     }
                 }
             }
         }
 
-        for (Block b : fn.blocks) {
-            Set<Value> nn = new HashSet<>(nonNull.get(b.id));
-            Iterator<Insn> it = b.insns.iterator();
-            while (it.hasNext()) {
-                Insn ins = it.next();
-                switch (ins.op) {
-                    case NULL_CHECK -> {
-                        Value ref = ins.args[0];
-                        if (alwaysNonNull.contains(ref) || nn.contains(ref)) {
-                            it.remove();
-                        } else {
-                            nn.add(ref);
-                        }
+        Iterator<Insn> it = b.insns.iterator();
+        while (it.hasNext()) {
+            Insn ins = it.next();
+            switch (ins.op) {
+                case NULL_CHECK -> {
+                    Value ref = ins.args[0];
+                    if (nonNull.contains(ref)) {
+                        it.remove();
+                    } else if (nonNull.add(ref)) {
+                        added.add(ref);
                     }
-                    case GETFIELD, PUTFIELD, ARRAY_LENGTH, ARRAY_LOAD, ARRAY_STORE,
-                            CALL_VIRTUAL, CALL_INTERFACE, MONITOR_ENTER, MONITOR_EXIT, THROW -> {
-                        Value ref = ins.args[0];
-                        if (alwaysNonNull.contains(ref) || nn.contains(ref)) {
-                            ins.nonNull = true;
-                        } else {
-                            nn.add(ref);
-                        }
-                    }
-                    case CALL_SPECIAL -> {
-                        Value ref = ins.args[0];
-                        if (alwaysNonNull.contains(ref) || nn.contains(ref)) {
-                            ins.nonNull = true;
-                        } else {
-                            nn.add(ref);
-                        }
-                    }
-                    default -> { }
                 }
+                case GETFIELD, PUTFIELD, ARRAY_LENGTH, ARRAY_LOAD, ARRAY_STORE,
+                        CALL_VIRTUAL, CALL_INTERFACE, CALL_SPECIAL,
+                        MONITOR_ENTER, MONITOR_EXIT, THROW -> {
+                    Value ref = ins.args[0];
+                    if (nonNull.contains(ref)) {
+                        ins.nonNull = true;
+                    } else {
+                        ins.nonNull = false;
+                        if (nonNull.add(ref)) {
+                            added.add(ref);
+                        }
+                    }
+                }
+                default -> { }
             }
+        }
+
+        for (Block child : dom.children.get(b.id)) {
+            markNullBlock(dom, child, b.id, nonNull);
+        }
+        for (Value v : added) {
+            nonNull.remove(v);
         }
     }
 
@@ -144,36 +444,28 @@ final class SsaOptimize {
         return v.def != null && v.def.op == Op.CONST_NULL;
     }
 
+    // ── Dominator-tree divisor-fact propagation ───────────────────────────────
+
     /**
      * Marks {@code IDIV/IREM/LDIV/LREM} instructions whose divisor is statically known to be
-     * non-zero or != -1 (from constants, dominating zero comparisons on single-predecessor paths,
-     * or an earlier divide by the same SSA value in the same block).
+     * non-zero or != -1 (from constants, dominating comparisons, or an earlier divide by the same
+     * SSA value in a dominating block).
      */
-    private static void markDivisorFacts(Function fn) {
-        int n = fn.blocks.size();
-        List<Set<Value>> nonZero = new ArrayList<>(n);
-        List<Set<Value>> nonNegOne = new ArrayList<>(n);
-        for (int i = 0; i < n; i++) {
-            nonZero.add(new HashSet<>());
-            nonNegOne.add(new HashSet<>());
+    private static void markDivisorFacts(Function fn, DomTree dom) {
+        Set<Value> nonZero = new HashSet<>();
+        Set<Value> nonNegOne = new HashSet<>();
+        for (Block rootChild : dom.children.get(dom.root)) {
+            markDivisorBlock(dom, rootChild, dom.root, nonZero, nonNegOne);
         }
-        boolean changed = true;
-        while (changed) {
-            changed = false;
-            for (Block b : fn.blocks) {
-                if (b.preds.size() != 1) {
-                    continue;
-                }
-                Block p = b.preds.get(0);
-                if (p == b) {
-                    continue;
-                }
-                changed |= nonZero.get(b.id).addAll(nonZero.get(p.id));
-                changed |= nonNegOne.get(b.id).addAll(nonNegOne.get(p.id));
-                Insn term = p.terminator();
-                if (term == null || term.target == term.fallthrough) {
-                    continue;
-                }
+    }
+
+    private static void markDivisorBlock(DomTree dom, Block b, int parentId,
+            Set<Value> nonZero, Set<Value> nonNegOne) {
+        List<Value> addedNz = new ArrayList<>();
+        List<Value> addedNno = new ArrayList<>();
+        if (parentId != dom.root && b.preds.size() == 1 && b.preds.get(0).id == parentId) {
+            Insn term = b.preds.get(0).terminator();
+            if (term != null && term.target != term.fallthrough) {
                 Value tested = null;
                 Cond cmp = null;
                 if (term.op == Op.IF_ZERO) {
@@ -191,42 +483,669 @@ final class SsaOptimize {
                 if (tested != null) {
                     Cond effective = (b == term.target) ? cmp : invertCond(cmp);
                     if (effective == Cond.G) {
-                        changed |= nonZero.get(b.id).add(tested);
-                        changed |= nonNegOne.get(b.id).add(tested);
+                        if (nonZero.add(tested)) {
+                            addedNz.add(tested);
+                        }
+                        if (nonNegOne.add(tested)) {
+                            addedNno.add(tested);
+                        }
                     } else if (effective == Cond.GE) {
-                        changed |= nonNegOne.get(b.id).add(tested);
+                        if (nonNegOne.add(tested)) {
+                            addedNno.add(tested);
+                        }
                     } else if (effective == Cond.NE) {
-                        changed |= nonZero.get(b.id).add(tested);
+                        if (nonZero.add(tested)) {
+                            addedNz.add(tested);
+                        }
                     }
                 }
             }
         }
-        for (Block b : fn.blocks) {
-            Set<Value> nz = new HashSet<>(nonZero.get(b.id));
-            Set<Value> nno = nonNegOne.get(b.id);
-            for (Insn ins : b.insns) {
-                if (ins.op == Op.IDIV || ins.op == Op.IREM) {
-                    Value den = ins.args[1];
-                    if (den.isConstInt()) {
-                        ins.nonZeroDivisor = den.constInt() != 0;
-                        ins.nonNegOneDivisor = den.constInt() != -1;
-                    } else {
-                        ins.nonZeroDivisor = nz.contains(den);
-                        ins.nonNegOneDivisor = nno.contains(den);
-                    }
-                    nz.add(den);
-                } else if (ins.op == Op.LDIV || ins.op == Op.LREM) {
-                    Value den = ins.args[1];
-                    if (den.isConstLong()) {
-                        ins.nonZeroDivisor = den.constLong() != 0L;
-                        ins.nonNegOneDivisor = den.constLong() != -1L;
-                    } else {
-                        ins.nonZeroDivisor = nz.contains(den);
-                        ins.nonNegOneDivisor = nno.contains(den);
-                    }
-                    nz.add(den);
+
+        for (Insn ins : b.insns) {
+            if (ins.op == Op.IDIV || ins.op == Op.IREM) {
+                Value den = ins.args[1];
+                if (den.isConstInt()) {
+                    ins.nonZeroDivisor = den.constInt() != 0;
+                    ins.nonNegOneDivisor = den.constInt() != -1;
+                } else {
+                    ins.nonZeroDivisor = nonZero.contains(den);
+                    ins.nonNegOneDivisor = nonNegOne.contains(den);
+                }
+                if (nonZero.add(den)) {
+                    addedNz.add(den);
+                }
+            } else if (ins.op == Op.LDIV || ins.op == Op.LREM) {
+                Value den = ins.args[1];
+                if (den.isConstLong()) {
+                    ins.nonZeroDivisor = den.constLong() != 0L;
+                    ins.nonNegOneDivisor = den.constLong() != -1L;
+                } else {
+                    ins.nonZeroDivisor = nonZero.contains(den);
+                    ins.nonNegOneDivisor = nonNegOne.contains(den);
+                }
+                if (nonZero.add(den)) {
+                    addedNz.add(den);
                 }
             }
+        }
+
+        for (Block child : dom.children.get(b.id)) {
+            markDivisorBlock(dom, child, b.id, nonZero, nonNegOne);
+        }
+        for (Value v : addedNz) {
+            nonZero.remove(v);
+        }
+        for (Value v : addedNno) {
+            nonNegOne.remove(v);
+        }
+    }
+
+    // ── Dominator-tree range analysis & array bounds-check elimination ────────
+
+    private record ArrayAccess(Value arr, Value idx) {}
+
+    private static final class BoundsScope {
+        final Set<Value> nonNeg = new HashSet<>();
+        final Map<Value, Set<Value>> lt = new HashMap<>();
+        final Map<Value, Set<Value>> le = new HashMap<>();
+        final Map<Value, Integer> minConst = new HashMap<>();
+        final Map<Value, List<Value>> arrayLens = new HashMap<>();
+        final Set<ArrayAccess> checkedAccesses = new HashSet<>();
+        final Map<Value, Integer> maxCheckedConst = new HashMap<>();
+
+        boolean isNonNeg(Value v) {
+            if (v.isConstInt()) {
+                return v.constInt() >= 0;
+            }
+            if (nonNeg.contains(v)) {
+                return true;
+            }
+            Integer min = minConst.get(v);
+            return min != null && min >= 0;
+        }
+
+        int minOf(Value v) {
+            if (v.isConstInt()) {
+                return v.constInt();
+            }
+            Integer min = minConst.get(v);
+            if (min != null) {
+                return min;
+            }
+            return nonNeg.contains(v) ? 0 : Integer.MIN_VALUE;
+        }
+
+        boolean isProvenLt(Value a, Value target) {
+            if (a == target) {
+                return false;
+            }
+            if (a.isConstInt() && target.isConstInt()) {
+                return a.constInt() < target.constInt();
+            }
+            if (a.isConstInt() && a.constInt() < minOf(target)) {
+                return true;
+            }
+            // Short BFS over lt / le edges: need at least one strict lt step.
+            Set<Value> visitedStrict = new HashSet<>();
+            Set<Value> visitedWeak = new HashSet<>();
+            Deque<Value> qNode = new ArrayDeque<>();
+            Deque<Boolean> qStrict = new ArrayDeque<>();
+            Deque<Integer> qDepth = new ArrayDeque<>();
+            qNode.add(a);
+            qStrict.add(false);
+            qDepth.add(0);
+            visitedWeak.add(a);
+            while (!qNode.isEmpty()) {
+                Value cur = qNode.removeFirst();
+                boolean strict = qStrict.removeFirst();
+                int depth = qDepth.removeFirst();
+                if (depth >= 4) {
+                    continue;
+                }
+                Set<Value> strictNext = lt.get(cur);
+                if (strictNext != null) {
+                    for (Value nxt : strictNext) {
+                        if (nxt == target
+                                || (nxt.isConstInt() && target.isConstInt() && nxt.constInt() <= target.constInt())) {
+                            return true;
+                        }
+                        if (visitedStrict.add(nxt)) {
+                            qNode.addLast(nxt);
+                            qStrict.addLast(true);
+                            qDepth.addLast(depth + 1);
+                        }
+                    }
+                }
+                Set<Value> weakNext = le.get(cur);
+                if (weakNext != null) {
+                    for (Value nxt : weakNext) {
+                        if ((nxt == target && strict)
+                                || (nxt.isConstInt() && target.isConstInt()
+                                        && (strict ? nxt.constInt() <= target.constInt()
+                                                   : nxt.constInt() < target.constInt()))) {
+                            return true;
+                        }
+                        Set<Value> seen = strict ? visitedStrict : visitedWeak;
+                        if (seen.add(nxt)) {
+                            qNode.addLast(nxt);
+                            qStrict.addLast(strict);
+                            qDepth.addLast(depth + 1);
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        boolean isProvenInBounds(Value arr, Value idx) {
+            if (checkedAccesses.contains(new ArrayAccess(arr, idx))) {
+                return true;
+            }
+            if (idx.isConstInt()) {
+                int c = idx.constInt();
+                if (c < 0) {
+                    return false;
+                }
+                Integer maxChecked = maxCheckedConst.get(arr);
+                if (maxChecked != null && c <= maxChecked) {
+                    return true;
+                }
+            }
+            if (!isNonNeg(idx)) {
+                return false;
+            }
+            List<Value> lens = arrayLens.get(arr);
+            if (lens != null) {
+                for (Value len : lens) {
+                    if (isProvenLt(idx, len)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    private static void markBoundsFacts(Function fn, DomTree dom) {
+        BoundsScope scope = new BoundsScope();
+        for (Block rootChild : dom.children.get(dom.root)) {
+            markBoundsBlock(fn, dom, rootChild, dom.root, scope);
+        }
+    }
+
+    private static void markBoundsBlock(Function fn, DomTree dom, Block b, int parentId, BoundsScope scope) {
+        List<Runnable> undo = new ArrayList<>();
+
+        // 1. Incoming dominating branch condition on edge parentId -> b.
+        if (parentId != dom.root && b.preds.size() == 1 && b.preds.get(0).id == parentId) {
+            Insn term = b.preds.get(0).terminator();
+            if (term != null && term.target != term.fallthrough) {
+                applyIntBranchFact(term, b, scope, undo);
+            }
+        }
+
+        // 2. Loop induction-variable phi facts (ascending non-negative and descending upper-bounded).
+        for (Phi phi : b.phis) {
+            if (phi.result.type != Type.INT) {
+                continue;
+            }
+            analyzeIntPhi(fn, dom, b, phi, scope, undo);
+        }
+
+        // 3. Instructions in block b.
+        for (Insn ins : b.insns) {
+            switch (ins.op) {
+                case NEW_ARRAY -> {
+                    Value len = ins.args[0];
+                    addNonNeg(scope, len, undo);
+                    addArrayLen(scope, ins.result, len, undo);
+                }
+                case ARRAY_LENGTH -> {
+                    addNonNeg(scope, ins.result, undo);
+                    addArrayLen(scope, ins.args[0], ins.result, undo);
+                }
+                case I2C -> addNonNeg(scope, ins.result, undo);
+                case IAND -> {
+                    Value a0 = ins.args[0];
+                    Value a1 = ins.args[1];
+                    if (scope.isNonNeg(a0)) {
+                        addNonNeg(scope, ins.result, undo);
+                        addLe(scope, ins.result, a0, undo);
+                    }
+                    if (scope.isNonNeg(a1)) {
+                        addNonNeg(scope, ins.result, undo);
+                        addLe(scope, ins.result, a1, undo);
+                    }
+                }
+                case IUSHR -> {
+                    Value a0 = ins.args[0];
+                    Value a1 = ins.args[1];
+                    if (a1.isConstInt() && (a1.constInt() & 31) > 0) {
+                        addNonNeg(scope, ins.result, undo);
+                    }
+                    if (scope.isNonNeg(a0)) {
+                        addNonNeg(scope, ins.result, undo);
+                        addLe(scope, ins.result, a0, undo);
+                    }
+                }
+                case ISHR -> {
+                    Value a0 = ins.args[0];
+                    if (scope.isNonNeg(a0)) {
+                        addNonNeg(scope, ins.result, undo);
+                        addLe(scope, ins.result, a0, undo);
+                    }
+                }
+                case IREM -> {
+                    Value a0 = ins.args[0];
+                    Value a1 = ins.args[1];
+                    // If IREM completes without throwing, a1 != 0; with a0 >= 0 and a1 >= 0, 0 <= a0 % a1 < a1.
+                    if (scope.isNonNeg(a0) && scope.isNonNeg(a1)) {
+                        addNonNeg(scope, ins.result, undo);
+                        addLt(scope, ins.result, a1, undo);
+                    }
+                }
+                case ISUB -> {
+                    Value a0 = ins.args[0];
+                    Value a1 = ins.args[1];
+                    if (a1.isConstInt() && a1.constInt() > 0 && scope.isNonNeg(a0)) {
+                        int k = a1.constInt();
+                        // a0 >= 0 and k > 0 => a0 - k cannot underflow MIN_VALUE and is strictly < a0.
+                        addLt(scope, ins.result, a0, undo);
+                        int minA0 = scope.minOf(a0);
+                        if (minA0 >= k) {
+                            addMinConst(scope, ins.result, minA0 - k, undo);
+                        }
+                    }
+                }
+                case IADD -> {
+                    Value a0 = ins.args[0];
+                    Value a1 = ins.args[1];
+                    int c = 0;
+                    Value base = null;
+                    if (a1.isConstInt()) {
+                        base = a0;
+                        c = a1.constInt();
+                    } else if (a0.isConstInt()) {
+                        base = a1;
+                        c = a0.constInt();
+                    }
+                    if (base != null && c < 0 && c != Integer.MIN_VALUE && scope.isNonNeg(base)) {
+                        int k = -c;
+                        addLt(scope, ins.result, base, undo);
+                        int minBase = scope.minOf(base);
+                        if (minBase >= k) {
+                            addMinConst(scope, ins.result, minBase - k, undo);
+                        }
+                    } else if (base != null && c == 1 && scope.isNonNeg(base)) {
+                        // If base < u (so base <= MAX_VALUE - 1), base + 1 cannot overflow.
+                        Set<Value> uppers = scope.lt.get(base);
+                        if (uppers != null && !uppers.isEmpty()) {
+                            addNonNeg(scope, ins.result, undo);
+                            for (Value u : new ArrayList<>(uppers)) {
+                                addLe(scope, ins.result, u, undo);
+                                // If u = w - 1 with w >= 0, then base < w - 1 => base + 1 < w.
+                                Value w = minusOneBase(u);
+                                if (w != null && scope.isNonNeg(w)) {
+                                    addLt(scope, ins.result, w, undo);
+                                }
+                            }
+                        }
+                    }
+                }
+                case ARRAY_LOAD, ARRAY_STORE -> {
+                    Value arr = ins.args[0];
+                    Value idx = ins.args[1];
+                    if (scope.isProvenInBounds(arr, idx)) {
+                        ins.inBounds = true;
+                    } else {
+                        ins.inBounds = false;
+                        ArrayAccess acc = new ArrayAccess(arr, idx);
+                        if (scope.checkedAccesses.add(acc)) {
+                            undo.add(() -> scope.checkedAccesses.remove(acc));
+                        }
+                        addNonNeg(scope, idx, undo);
+                        List<Value> lens = scope.arrayLens.get(arr);
+                        if (lens != null) {
+                            for (Value len : lens) {
+                                addLt(scope, idx, len, undo);
+                            }
+                        }
+                        if (idx.isConstInt() && idx.constInt() >= 0) {
+                            int c = idx.constInt();
+                            Integer prev = scope.maxCheckedConst.get(arr);
+                            if (prev == null || c > prev) {
+                                scope.maxCheckedConst.put(arr, c);
+                                undo.add(() -> {
+                                    if (prev == null) {
+                                        scope.maxCheckedConst.remove(arr);
+                                    } else {
+                                        scope.maxCheckedConst.put(arr, prev);
+                                    }
+                                });
+                            }
+                            if (lens != null && c < Integer.MAX_VALUE) {
+                                for (Value len : lens) {
+                                    addMinConst(scope, len, c + 1, undo);
+                                }
+                            }
+                        }
+                    }
+                }
+                default -> { }
+            }
+        }
+
+        for (Block child : dom.children.get(b.id)) {
+            markBoundsBlock(fn, dom, child, b.id, scope);
+        }
+        for (int i = undo.size() - 1; i >= 0; i--) {
+            undo.get(i).run();
+        }
+    }
+
+    private static Value minusOneBase(Value v) {
+        if (v.def == null) {
+            return null;
+        }
+        if (v.def.op == Op.ISUB && v.def.args[1].isConstInt() && v.def.args[1].constInt() == 1) {
+            return v.def.args[0];
+        }
+        if (v.def.op == Op.IADD) {
+            if (v.def.args[1].isConstInt() && v.def.args[1].constInt() == -1) {
+                return v.def.args[0];
+            }
+            if (v.def.args[0].isConstInt() && v.def.args[0].constInt() == -1) {
+                return v.def.args[1];
+            }
+        }
+        return null;
+    }
+
+    private static boolean isPlusOneOf(Value candidate, Value target) {
+        if (candidate.def == null || candidate.def.op != Op.IADD) {
+            return false;
+        }
+        Value a0 = candidate.def.args[0];
+        Value a1 = candidate.def.args[1];
+        return (a0 == target && a1.isConstInt() && a1.constInt() == 1)
+                || (a1 == target && a0.isConstInt() && a0.constInt() == 1);
+    }
+
+    private static boolean isMinusOneOf(Value candidate, Value target) {
+        return minusOneBase(candidate) == target;
+    }
+
+    private static void analyzeIntPhi(Function fn, DomTree dom, Block header, Phi phi,
+            BoundsScope scope, List<Runnable> undo) {
+        Value phiVal = phi.result;
+        if (phi.inputs.isEmpty()) {
+            return;
+        }
+        boolean hasBackEdge = false;
+        boolean allEntryNonNeg = true;
+        boolean allBackIncGuarded = true;
+        boolean allBackDecGuarded = true;
+        List<Value> entryVals = new ArrayList<>();
+
+        for (Map.Entry<Block, Value> e : phi.inputs.entrySet()) {
+            Block pred = e.getKey();
+            Value inVal = e.getValue();
+            if (inVal == phiVal) {
+                continue;
+            }
+            if (dom.dominates(header.id, pred.id)) {
+                hasBackEdge = true;
+                if (!isPlusOneOf(inVal, phiVal) || !hasDominatingUpperBound(fn, dom, header, pred, phiVal, scope)) {
+                    allBackIncGuarded = false;
+                }
+                if (!isMinusOneOf(inVal, phiVal) || !hasDominatingNonNegGuard(fn, dom, header, pred, phiVal)) {
+                    allBackDecGuarded = false;
+                }
+            } else {
+                entryVals.add(inVal);
+                if (!scope.isNonNeg(inVal)) {
+                    allEntryNonNeg = false;
+                }
+            }
+        }
+        if (entryVals.isEmpty()) {
+            return;
+        }
+        // Ascending non-negative IV (or non-loop merge of non-negative values).
+        if (allEntryNonNeg && (!hasBackEdge || allBackIncGuarded)) {
+            addNonNeg(scope, phiVal, undo);
+        }
+        // Descending upper-bounded IV: every entry value is < bound and every back-edge decrements
+        // by 1 while guarded by phi >= 0 (so no underflow past MIN_VALUE).
+        if (hasBackEdge && allBackDecGuarded) {
+            Set<Value> commonUppers = null;
+            for (Value ev : entryVals) {
+                Set<Value> uppers = scope.lt.get(ev);
+                if (uppers == null || uppers.isEmpty()) {
+                    commonUppers = null;
+                    break;
+                }
+                if (commonUppers == null) {
+                    commonUppers = new HashSet<>(uppers);
+                } else {
+                    commonUppers.retainAll(uppers);
+                }
+            }
+            if (commonUppers != null) {
+                for (Value bound : commonUppers) {
+                    addLt(scope, phiVal, bound, undo);
+                }
+            }
+        }
+    }
+
+    /**
+     * Checks whether some dominating branch edge along the dominator chain from {@code header}
+     * to {@code latch} proves {@code v < something} (or {@code v <= u} with {@code u < something}
+     * or {@code u < MAX_VALUE}), guaranteeing {@code v + 1} cannot overflow signed 32-bit int.
+     */
+    private static boolean hasDominatingUpperBound(Function fn, DomTree dom, Block header,
+            Block latch, Value v, BoundsScope scope) {
+        int cur = latch.id;
+        while (cur != header.id && cur >= 0 && cur != dom.root) {
+            int pId = dom.idom[cur];
+            Block cb = fn.blocks.get(cur);
+            if (pId != dom.root && cb.preds.size() == 1 && cb.preds.get(0).id == pId) {
+                Insn term = fn.blocks.get(pId).terminator();
+                if (term != null && term.target != term.fallthrough) {
+                    if (branchProvesLtMax(term, cb, v, scope)) {
+                        return true;
+                    }
+                }
+            }
+            cur = pId;
+        }
+        return false;
+    }
+
+    /**
+     * Checks whether some dominating branch edge along {@code header -> ... -> latch} proves
+     * {@code v >= 0}, guaranteeing {@code v - 1} cannot underflow {@code Integer.MIN_VALUE}.
+     */
+    private static boolean hasDominatingNonNegGuard(Function fn, DomTree dom, Block header,
+            Block latch, Value v) {
+        int cur = latch.id;
+        while (cur != header.id && cur >= 0 && cur != dom.root) {
+            int pId = dom.idom[cur];
+            Block cb = fn.blocks.get(cur);
+            if (pId != dom.root && cb.preds.size() == 1 && cb.preds.get(0).id == pId) {
+                Insn term = fn.blocks.get(pId).terminator();
+                if (term != null && term.target != term.fallthrough) {
+                    if (branchProvesNonNeg(term, cb, v)) {
+                        return true;
+                    }
+                }
+            }
+            cur = pId;
+        }
+        return false;
+    }
+
+    private static boolean branchProvesLtMax(Insn term, Block child, Value v, BoundsScope scope) {
+        if (term.cond == null) {
+            return false;
+        }
+        Cond eff = (child == term.target) ? term.cond : invertCond(term.cond);
+        if (term.op == Op.IF_ZERO && term.args[0] == v) {
+            return eff == Cond.L || eff == Cond.LE;
+        }
+        if (term.op == Op.IF_CMP && term.args[0].type == Type.INT) {
+            Value a = term.args[0];
+            Value b = term.args[1];
+            Cond c = eff;
+            if (c == Cond.G || c == Cond.GE) {
+                Value tmp = a;
+                a = b;
+                b = tmp;
+                c = swapCond(c);
+            }
+            if (a != v) {
+                return false;
+            }
+            if (c == Cond.L) {
+                return true;
+            }
+            if (c == Cond.LE) {
+                if (b.isConstInt() && b.constInt() < Integer.MAX_VALUE) {
+                    return true;
+                }
+                Set<Value> bUppers = scope.lt.get(b);
+                return bUppers != null && !bUppers.isEmpty();
+            }
+        }
+        return false;
+    }
+
+    private static boolean branchProvesNonNeg(Insn term, Block child, Value v) {
+        if (term.cond == null) {
+            return false;
+        }
+        Cond eff = (child == term.target) ? term.cond : invertCond(term.cond);
+        if (term.op == Op.IF_ZERO && term.args[0] == v) {
+            return eff == Cond.GE || eff == Cond.G;
+        }
+        if (term.op == Op.IF_CMP && term.args[0].type == Type.INT) {
+            Value a = term.args[0];
+            Value b = term.args[1];
+            Cond c = eff;
+            if (c == Cond.L || c == Cond.LE) {
+                Value tmp = a;
+                a = b;
+                b = tmp;
+                c = swapCond(c);
+            }
+            if (a != v) {
+                return false;
+            }
+            if (c == Cond.GE && b.isConstInt() && b.constInt() >= 0) {
+                return true;
+            }
+            if (c == Cond.G && b.isConstInt() && b.constInt() >= -1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void applyIntBranchFact(Insn term, Block child, BoundsScope scope, List<Runnable> undo) {
+        if (term.cond == null) {
+            return;
+        }
+        Cond eff = (child == term.target) ? term.cond : invertCond(term.cond);
+        if (term.op == Op.IF_ZERO) {
+            Value x = term.args[0];
+            if (eff == Cond.GE) {
+                addNonNeg(scope, x, undo);
+            } else if (eff == Cond.G) {
+                addMinConst(scope, x, 1, undo);
+            }
+            return;
+        }
+        if (term.op != Op.IF_CMP || term.args[0].type != Type.INT) {
+            return;
+        }
+        Value a = term.args[0];
+        Value b = term.args[1];
+        if (eff == Cond.G || eff == Cond.GE) {
+            Value tmp = a;
+            a = b;
+            b = tmp;
+            eff = swapCond(eff);
+        }
+        if (eff == Cond.L) {
+            addLt(scope, a, b, undo);
+            if (a.isConstInt() && a.constInt() < Integer.MAX_VALUE) {
+                addMinConst(scope, b, a.constInt() + 1, undo);
+            } else if (scope.isNonNeg(a)) {
+                addMinConst(scope, b, 1, undo);
+            }
+        } else if (eff == Cond.LE) {
+            addLe(scope, a, b, undo);
+            if (a.isConstInt()) {
+                addMinConst(scope, b, a.constInt(), undo);
+            } else if (scope.isNonNeg(a)) {
+                addNonNeg(scope, b, undo);
+            }
+        }
+    }
+
+    private static void addNonNeg(BoundsScope scope, Value v, List<Runnable> undo) {
+        if (!v.isConstInt() && scope.nonNeg.add(v)) {
+            undo.add(() -> scope.nonNeg.remove(v));
+        }
+    }
+
+    private static void addMinConst(BoundsScope scope, Value v, int min, List<Runnable> undo) {
+        if (v.isConstInt()) {
+            return;
+        }
+        if (min >= 0) {
+            addNonNeg(scope, v, undo);
+        }
+        Integer prev = scope.minConst.get(v);
+        if (prev == null || min > prev) {
+            scope.minConst.put(v, min);
+            undo.add(() -> {
+                if (prev == null) {
+                    scope.minConst.remove(v);
+                } else {
+                    scope.minConst.put(v, prev);
+                }
+            });
+        }
+    }
+
+    private static void addLt(BoundsScope scope, Value a, Value b, List<Runnable> undo) {
+        if (a == b) {
+            return;
+        }
+        Set<Value> set = scope.lt.computeIfAbsent(a, k -> new HashSet<>());
+        if (set.add(b)) {
+            undo.add(() -> set.remove(b));
+        }
+    }
+
+    private static void addLe(BoundsScope scope, Value a, Value b, List<Runnable> undo) {
+        if (a == b) {
+            return;
+        }
+        Set<Value> set = scope.le.computeIfAbsent(a, k -> new HashSet<>());
+        if (set.add(b)) {
+            undo.add(() -> set.remove(b));
+        }
+    }
+
+    private static void addArrayLen(BoundsScope scope, Value arr, Value len, List<Runnable> undo) {
+        List<Value> list = scope.arrayLens.computeIfAbsent(arr, k -> new ArrayList<>());
+        if (!list.contains(len)) {
+            list.add(len);
+            undo.add(() -> list.remove(len));
         }
     }
 

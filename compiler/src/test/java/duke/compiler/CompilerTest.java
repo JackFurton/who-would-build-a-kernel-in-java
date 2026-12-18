@@ -434,6 +434,98 @@ class CompilerTest {
         assertTrue(ssa.isDefined("duke/test/Entry.xmmSwapCycleAndSpill(DI)D"));
     }
 
+    @Test
+    void ssaGvnAndBoundsCheckElimination() throws IOException {
+        Path classes = compile("""
+                package duke.test;
+                public final class Entry {
+                    static int sumForward(int[] a) {
+                        int sum = 0;
+                        for (int i = 0; i < a.length; i++) {
+                            sum += a[i];
+                        }
+                        return sum;
+                    }
+                    static int sumBackward(int[] a) {
+                        int sum = 0;
+                        for (int i = a.length - 1; i >= 0; i--) {
+                            sum += a[i];
+                        }
+                        return sum;
+                    }
+                    static int sumPairs(int[] a) {
+                        int sum = 0;
+                        for (int i = 0; i < a.length - 1; i++) {
+                            sum += a[i] + a[i + 1];
+                        }
+                        return sum;
+                    }
+                    static int fixedNewArray(int x) {
+                        int[] a = new int[4];
+                        a[0] = x;
+                        a[1] = x + 1;
+                        a[2] = x + 2;
+                        a[3] = x + 3;
+                        return a[0] + a[3];
+                    }
+                    static int sumString(String s) {
+                        int sum = 0;
+                        for (int i = 0; i < s.length(); i++) {
+                            sum += s.charAt(i);
+                        }
+                        return sum;
+                    }
+                    static int unsafeDoWhile(int[] a, int i) {
+                        int sum = 0;
+                        do {
+                            i++;
+                            sum += a[i];
+                        } while (i < a.length);
+                        return sum;
+                    }
+                    static int gvnCommutative(int a, int b, int c, int[] arr) {
+                        int x = a * b + c + arr.length;
+                        int y = b * a + c + arr.length;
+                        return x * y;
+                    }
+                    public static void main() {
+                        int[] a = new int[4];
+                        sumForward(a);
+                        sumBackward(a);
+                        sumPairs(a);
+                        fixedNewArray(7);
+                        sumString("hello");
+                        unsafeDoWhile(a, 0);
+                        gvnCommutative(2, 3, 4, a);
+                    }
+                }
+                """);
+        Compiler ssa = new Compiler(ClassPool.load(classes));
+        Image image = ssa.compile("duke/test/Entry", "main");
+        // Helper to inspect whether a method references arrayIndexOutOfBounds in its relocations.
+        String oobSym = "duke/rt/Runtime.arrayIndexOutOfBounds(II)V";
+        for (String name : List.of(
+                "duke/test/Entry.sumForward([I)I",
+                "duke/test/Entry.sumBackward([I)I",
+                "duke/test/Entry.sumPairs([I)I",
+                "duke/test/Entry.fixedNewArray(I)I",
+                "duke/test/Entry.sumString(Ljava/lang/String;)I")) {
+            Image.Symbol sym = image.symbols().stream().filter(s -> s.name().equals(name)).findFirst().orElseThrow();
+            boolean hasOob = sym.section().relocs().stream()
+                    .anyMatch(r -> r.offset() >= sym.offset() && r.offset() < sym.offset() + sym.size()
+                            && r.symbol().equals(oobSym));
+            assertFalse(hasOob, "expected bounds check to be eliminated in " + name);
+        }
+        // Unsafe do-while increment can overflow or exceed bounds, so its bounds check MUST stay.
+        Image.Symbol unsafeSym = image.symbols().stream()
+                .filter(s -> s.name().equals("duke/test/Entry.unsafeDoWhile([II)I")).findFirst().orElseThrow();
+        boolean unsafeHasOob = unsafeSym.section().relocs().stream()
+                .anyMatch(r -> r.offset() >= unsafeSym.offset() && r.offset() < unsafeSym.offset() + unsafeSym.size()
+                        && r.symbol().equals(oobSym));
+        assertTrue(unsafeHasOob, "unsafe do-while must keep its bounds check");
+        assertTrue(image.isDefined("duke/test/Entry.gvnCommutative(III[I)I"));
+    }
+
     /** Compiles the kernel sources plus {@code extra} (each a full compilation unit in package duke.test). */
     private Path compile(String... extra) throws IOException {
         Path out = tmp.resolve("classes");

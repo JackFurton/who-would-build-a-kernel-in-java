@@ -777,18 +777,30 @@ final class SsaMethodCompiler {
 
     private void emitArrayLoad(Insn ins) {
         int width = arrayWidth(ins.typeKind);
-        loadTo(ins.args[0], RAX);
-        loadTo(ins.args[1], RCX);
-        checkedArrayAccess(ins);
+        Mem addr;
+        if (ins.nonNull && ins.inBounds) {
+            Reg arr = regOf(ins.args[0], RAX);
+            if (ins.args[1].isConstInt() && constArrayOffsetFits(ins.args[1].constInt(), width)) {
+                addr = Mem.at(arr, Layouts.ARRAY_DATA_OFFSET + ins.args[1].constInt() * width);
+            } else {
+                Reg idx = regOf(ins.args[1], RCX);
+                a.mov32(RCX, idx);
+                addr = Mem.at(arr, RCX, width, Layouts.ARRAY_DATA_OFFSET);
+            }
+        } else {
+            loadTo(ins.args[0], RAX);
+            loadTo(ins.args[1], RCX);
+            checkedArrayAccess(ins);
+            addr = Mem.at(RAX, RCX, width, Layouts.ARRAY_DATA_OFFSET);
+        }
         if (ins.result.type.isFloat()) {
             int d = dstXmm(ins.result, 0);
-            a.loadXmm(ins.result.type.wide, d, Mem.at(RAX, RCX, width, Layouts.ARRAY_DATA_OFFSET));
+            a.loadXmm(ins.result.type.wide, d, addr);
             finishXmmDst(ins.result, d);
             return;
         }
         Reg d = dstReg(ins.result, RAX);
-        a.load(width, ins.typeKind == TypeKind.BYTE || ins.typeKind == TypeKind.SHORT, d,
-                Mem.at(RAX, RCX, width, Layouts.ARRAY_DATA_OFFSET));
+        a.load(width, ins.typeKind == TypeKind.BYTE || ins.typeKind == TypeKind.SHORT, d, addr);
         finishDst(ins.result, d);
     }
 
@@ -797,16 +809,37 @@ final class SsaMethodCompiler {
         if (ins.typeKind == TypeKind.REFERENCE) {
             emitArrayStoreCheck(ins);
         }
-        loadTo(ins.args[0], RAX);
-        loadTo(ins.args[1], RCX);
-        checkedArrayAccess(ins);
+        Mem addr;
+        if (ins.nonNull && ins.inBounds) {
+            Reg arr = regOf(ins.args[0], RAX);
+            if (ins.args[1].isConstInt() && constArrayOffsetFits(ins.args[1].constInt(), width)) {
+                addr = Mem.at(arr, Layouts.ARRAY_DATA_OFFSET + ins.args[1].constInt() * width);
+            } else {
+                Reg idx = regOf(ins.args[1], RCX);
+                a.mov32(RCX, idx);
+                addr = Mem.at(arr, RCX, width, Layouts.ARRAY_DATA_OFFSET);
+            }
+        } else {
+            loadTo(ins.args[0], RAX);
+            loadTo(ins.args[1], RCX);
+            checkedArrayAccess(ins);
+            addr = Mem.at(RAX, RCX, width, Layouts.ARRAY_DATA_OFFSET);
+        }
         if (ins.args[2].type.isFloat() && !ins.args[2].isRematerializable()) {
             int sx = xmmOf(ins.args[2], 0, RDX);
-            a.storeXmm(ins.args[2].type.wide, Mem.at(RAX, RCX, width, Layouts.ARRAY_DATA_OFFSET), sx);
+            a.storeXmm(ins.args[2].type.wide, addr, sx);
             return;
         }
         Reg val = regOf(ins.args[2], RDX);
-        a.store(width, Mem.at(RAX, RCX, width, Layouts.ARRAY_DATA_OFFSET), val);
+        a.store(width, addr, val);
+    }
+
+    private static boolean constArrayOffsetFits(int index, int width) {
+        if (index < 0) {
+            return false;
+        }
+        long off = Layouts.ARRAY_DATA_OFFSET + (long) index * width;
+        return off <= Integer.MAX_VALUE;
     }
 
     private void emitArrayStoreCheck(Insn ins) {
@@ -842,14 +875,16 @@ final class SsaMethodCompiler {
         if (!ins.nonNull) {
             nullCheck(RAX, ins);
         }
-        X64.Label inBounds = new X64.Label();
-        a.alu(Alu.CMP, false, Mem.at(RAX, Layouts.ARRAY_LENGTH_OFFSET), RCX);
-        a.jccShort(Cond.A, inBounds);
-        a.push(RCX);
-        a.push(Mem.at(RAX, Layouts.ARRAY_LENGTH_OFFSET));
-        a.call(program.requireMethod(RUNTIME, "arrayIndexOutOfBounds", "(II)V"));
-        recordSafepoint(alloc.liveBefore().get(ins), ins.handlerRefLocals, null);
-        a.bind(inBounds);
+        if (!ins.inBounds) {
+            X64.Label inBounds = new X64.Label();
+            a.alu(Alu.CMP, false, Mem.at(RAX, Layouts.ARRAY_LENGTH_OFFSET), RCX);
+            a.jccShort(Cond.A, inBounds);
+            a.push(RCX);
+            a.push(Mem.at(RAX, Layouts.ARRAY_LENGTH_OFFSET));
+            a.call(program.requireMethod(RUNTIME, "arrayIndexOutOfBounds", "(II)V"));
+            recordSafepoint(alloc.liveBefore().get(ins), ins.handlerRefLocals, null);
+            a.bind(inBounds);
+        }
         a.mov32(RCX, RCX);
     }
 

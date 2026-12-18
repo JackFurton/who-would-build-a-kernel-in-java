@@ -245,6 +245,7 @@ final class SsaIr {
         boolean nonZeroDivisor;
         boolean nonNegOneDivisor;
         boolean nonNull;
+        boolean inBounds;
         Object extra;
         /** Live REF handler-local slots from FrameTypes at this instruction (only when method has catches). */
         int[] handlerRefLocals;
