@@ -17,7 +17,7 @@
 <line x1="56" x2="650" y1="356" y2="356" stroke="#e1e0d9"/>
 <text x="56.0" y="374.0" fill="#898781" font-size="10" font-weight="400" text-anchor="start">Oct 3</text>
 <text x="650.0" y="374.0" fill="#898781" font-size="10" font-weight="400" text-anchor="end">Jan 18</text>
-<path d="M267.4,356.0 H267.4 V347.2 H273.2 V337.9 H277.7 V328.3 H283.1 V319.1 H292.6 V314.4 H344.6 V304.7 H400.6 V296.7 H404.8 V288.0 H417.8 V270.6 H433.7 V259.7 H439.8 V256.8 H461.7 V250.7 H472.4 V244.5 H483.1" fill="none" stroke="#2a78d6" stroke-width="3.5" stroke-linejoin="round"/>
+<path d="M267.4,356.0 H267.4 V347.2 H273.2 V337.9 H277.7 V328.3 H283.1 V319.1 H292.6 V314.4 H344.5 V304.7 H400.6 V296.7 H404.8 V288.0 H417.8 V270.6 H433.7 V259.7 H439.8 V256.8 H461.7 V250.7 H472.4 V244.5 H483.1" fill="none" stroke="#2a78d6" stroke-width="3.5" stroke-linejoin="round"/>
 <line x1="483.1" x2="650" y1="244.5" y2="158.2" stroke="#2a78d6" stroke-width="3" stroke-dasharray="6 5"/>
 <circle cx="483.1" cy="244.5" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
 <path d="M139.6,356.0 H139.6 V347.7 H142.0 V343.5 H214.5 V334.5 H233.3 V322.6 H261.4 V312.5 H283.1 V307.4 H320.6 V299.0 H355.6 V296.4 H389.5 V289.8 H461.7 V283.2 H483.1" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round"/>
@@ -26,7 +26,7 @@
 <path d="M292.6,356.0 H292.6 V345.6 H292.6 V333.5 H483.1" fill="none" stroke="#1baf7a" stroke-width="2" stroke-linejoin="round"/>
 <line x1="483.1" x2="650" y1="333.5" y2="313.9" stroke="#1baf7a" stroke-width="2" stroke-dasharray="6 5"/>
 <circle cx="483.1" cy="333.5" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<path d="M306.7,356.0 H306.7 V343.9 H320.6 V334.7 H483.1" fill="none" stroke="#7c5cd6" stroke-width="2" stroke-linejoin="round"/>
+<path d="M306.6,356.0 H306.6 V343.9 H320.6 V334.7 H483.1" fill="none" stroke="#7c5cd6" stroke-width="2" stroke-linejoin="round"/>
 <line x1="483.1" x2="650" y1="334.7" y2="314.6" stroke="#7c5cd6" stroke-width="2" stroke-dasharray="6 5"/>
 <circle cx="483.1" cy="334.7" r="4" fill="#7c5cd6" stroke="#fcfcfb" stroke-width="2"/>
 <path d="M223.2,356.0 H223.2 V345.2 H261.4 V335.8 H483.1" fill="none" stroke="#c2185b" stroke-width="2" stroke-linejoin="round"/>
@@ -41,7 +41,7 @@
 <path d="M355.6,356.0 H355.6 V342.8 H483.1" fill="none" stroke="#1baf7a" stroke-width="2" stroke-linejoin="round"/>
 <line x1="483.1" x2="650" y1="342.8" y2="325.5" stroke="#1baf7a" stroke-width="2" stroke-dasharray="6 5"/>
 <circle cx="483.1" cy="342.8" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<path d="M165.0,356.0 H165.0 V344.7 H483.1" fill="none" stroke="#7c5cd6" stroke-width="2" stroke-linejoin="round"/>
+<path d="M164.9,356.0 H164.9 V344.7 H483.1" fill="none" stroke="#7c5cd6" stroke-width="2" stroke-linejoin="round"/>
 <line x1="483.1" x2="650" y1="344.7" y2="338.8" stroke="#7c5cd6" stroke-width="2" stroke-dasharray="6 5"/>
 <circle cx="483.1" cy="344.7" r="4" fill="#7c5cd6" stroke="#fcfcfb" stroke-width="2"/>
 <path d="M108.4,356.0 H108.4 V345.6 H483.1" fill="none" stroke="#c2185b" stroke-width="2" stroke-linejoin="round"/>
