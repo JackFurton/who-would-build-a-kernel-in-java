@@ -120,7 +120,7 @@ public final class Network {
     }
 
     /** Handles every frame that has come in; true if there was one. */
-    static boolean poll() {
+    public static boolean poll() {
         boolean any = false;
         synchronized (LOCK) {
             ArrayList<byte[]> back = null;

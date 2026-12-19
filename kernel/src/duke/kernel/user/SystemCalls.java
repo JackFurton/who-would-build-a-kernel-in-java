@@ -7,6 +7,8 @@ import duke.kernel.mm.KernelAddressSpace;
 import duke.kernel.mm.PageTable;
 import duke.kernel.mm.PhysicalMemory;
 import duke.kernel.net.Dns;
+import duke.kernel.net.Network;
+import duke.kernel.time.HpetClock;
 import duke.kernel.x86.Frame;
 import duke.kernel.x86.UserState;
 import duke.rt.Magic;
@@ -31,6 +33,7 @@ public final class SystemCalls {
     public static final int FDATASYNC = 75;
     public static final int FSTAT = 5;
     public static final int LSTAT = 6;
+    public static final int POLL = 7;
     public static final int GETDENTS64 = 217;
     public static final int NEWFSTATAT = 262;
     public static final int LSEEK = 8;
@@ -307,8 +310,11 @@ public final class SystemCalls {
             Magic.disableInterrupts();
             Magic.leaveUser(frame + FRAME_BYTES, (int) a0);
             return;
+        } else if (number == POLL) {
+            result = poll(a0, a1, (int) a2);
         } else if (number >= SocketCalls.SOCKET && number <= SocketCalls.SETSOCKOPT || number == SocketCalls.ACCEPT4) {
-            result = socketCall(number, a0, a1, a2, Frame.register(frame, Frame.R10), Frame.register(frame, Frame.R8));
+            result = socketCall(number, a0, a1, a2, Frame.register(frame, Frame.R10),
+                    Frame.register(frame, Frame.R8), Frame.register(frame, Frame.R9));
         } else if (number == CLOCK_GETTIME) {
             result = clockGettime(a0, a1);
         } else if (number == NANOSLEEP) {
@@ -377,20 +383,83 @@ public final class SystemCalls {
         return reaped.pid;
     }
 
-    private static long socketCall(long number, long a0, long a1, long a2, long a3, long a4) {
+    private static long socketCall(long number, long a0, long a1, long a2, long a3, long a4, long a5) {
         return switch ((int) number) {
             case SocketCalls.SOCKET -> SocketCalls.socket(a0, a1, a2);
             case SocketCalls.CONNECT, SocketCalls.BIND -> SocketCalls.connectOrBind(a0, a1, a2, number == SocketCalls.CONNECT);
             case SocketCalls.ACCEPT -> SocketCalls.accept(a0, a1, a2, 0);
             case SocketCalls.ACCEPT4 -> SocketCalls.accept(a0, a1, a2, a3);
-            case SocketCalls.SENDTO -> SocketCalls.sendto(a0, a1, a2, a3);
-            case SocketCalls.RECVFROM -> SocketCalls.recvfrom(a0, a1, a2, a3);
+            case SocketCalls.SENDTO -> SocketCalls.sendto(a0, a1, a2, a3, a4, a5);
+            case SocketCalls.RECVFROM -> SocketCalls.recvfrom(a0, a1, a2, a3, a4, a5);
             case SocketCalls.SHUTDOWN -> SocketCalls.shutdown(a0, a1);
             case SocketCalls.LISTEN -> SocketCalls.listen(a0);
             case SocketCalls.GETSOCKNAME, SocketCalls.GETPEERNAME -> SocketCalls.name(a0, a1, a2, number == SocketCalls.GETPEERNAME);
             case SocketCalls.SETSOCKOPT -> SocketCalls.setsockopt(a0, a1, a2, a3, a4);
             default -> -ENOSYS;
         };
+    }
+
+    /** poll(2): checks readiness on up to 1024 descriptors, sleeping briefly between checks. */
+    private static long poll(long fdsAddress, long nfds, int timeoutMillis) {
+        if (nfds < 0 || nfds > 1024) {
+            return -EINVAL;
+        }
+        int count = (int) nfds;
+        long bytes = count * 8L;
+        if (count > 0 && (!userReadable(fdsAddress, bytes) || !userWritable(fdsAddress, bytes))) {
+            return -EFAULT;
+        }
+        int[] fds = new int[count];
+        int[] events = new int[count];
+        if (count > 0) {
+            byte[] raw = getBytes(fdsAddress, (int) bytes);
+            if (raw == null) {
+                return -EFAULT;
+            }
+            for (int i = 0; i < count; i++) {
+                int at = i * 8;
+                fds[i] = raw[at] & 0xFF | (raw[at + 1] & 0xFF) << 8
+                        | (raw[at + 2] & 0xFF) << 16 | raw[at + 3] << 24;
+                events[i] = raw[at + 4] & 0xFF | (raw[at + 5] & 0xFF) << 8;
+            }
+        }
+        long deadline = timeoutMillis > 0 ? HpetClock.nanos() + timeoutMillis * 1_000_000L : 0;
+        int[] revents = new int[count];
+        FileTable table = files();
+        while (true) {
+            Network.poll();
+            int ready = 0;
+            for (int i = 0; i < count; i++) {
+                int rev;
+                if (fds[i] < 0) {
+                    rev = 0;
+                } else {
+                    OpenFile file = table.get(fds[i]);
+                    rev = file == null ? OpenFile.POLLNVAL : file.pollEvents(events[i]);
+                }
+                revents[i] = rev;
+                if (rev != 0) {
+                    ready++;
+                }
+            }
+            if (ready > 0 || timeoutMillis == 0 || (timeoutMillis > 0 && HpetClock.nanos() >= deadline)) {
+                for (int i = 0; i < count; i++) {
+                    byte[] r = new byte[] {(byte) revents[i], (byte) (revents[i] >>> 8)};
+                    if (!putBytes(fdsAddress + i * 8L + 6, r, 0, 2)) {
+                        return -EFAULT;
+                    }
+                }
+                return ready;
+            }
+            if (Process.killedHere()) {
+                return -EINTR;
+            }
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                return -EINTR;
+            }
+        }
     }
 
     static FileTable files() {

@@ -184,6 +184,19 @@ final class UserModeTest {
                     .b(0x48, 0x89, 0x04, 0x25).imm32(result);
         }
 
+        /** syscall(number, a0..a5), then mov [result], rax. */
+        Code call6(int number, long a0, long a1, long a2, long a3, long a4, long a5, long result) {
+            return movEax(number)
+                    .b(0x48, 0xBF).imm64(a0)
+                    .movRsi(a1)
+                    .b(0x48, 0xBA).imm64(a2)
+                    .b(0x49, 0xBA).imm64(a3)
+                    .b(0x49, 0xB8).imm64(a4)
+                    .b(0x49, 0xB9).imm64(a5)
+                    .syscall()
+                    .b(0x48, 0x89, 0x04, 0x25).imm32(result);
+        }
+
         Code archPrctl(int code, long address) {
             return movEax(SystemCalls.ARCH_PRCTL).movEdi(code).movRsi(address).syscall();
         }

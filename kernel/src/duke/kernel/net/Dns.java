@@ -34,8 +34,6 @@ public final class Dns {
     private static final long MIN_TTL_SECONDS = 1L;
     private static final long MAX_TTL_SECONDS = 3600L;
     private static final int MAX_CACHE_ENTRIES = 64;
-    private static final int FIRST_EPHEMERAL = 49152;
-    private static final int EPHEMERAL_COUNT = 65536 - FIRST_EPHEMERAL;
     private static final int LOCALHOST = Ipv4.address(127, 0, 0, 1);
 
     private static final int STATUS_IGNORE = 0;
@@ -45,8 +43,7 @@ public final class Dns {
     private static final int STATUS_NODATA = 4;
     private static final int STATUS_RETRY = 5;
 
-    private static final Object PORT_LOCK = new Object();
-    private static int nextPort;
+    private static final Object ID_LOCK = new Object();
     private static int nextId = 1;
 
     private record CacheKey(String name, int server, int port) {}
@@ -268,7 +265,7 @@ public final class Dns {
                 return null;
             }
             Pending pending = new Pending(id, qname, server, port);
-            int localPort = bindEphemeral(pending::receive);
+            int localPort = Udp.bindEphemeral(pending::receive);
             if (localPort < 0) {
                 return null;
             }
@@ -300,24 +297,10 @@ public final class Dns {
     }
 
     private static int allocateId() {
-        synchronized (PORT_LOCK) {
+        synchronized (ID_LOCK) {
             int id = ((int) HpetClock.nanos() ^ (nextId++ * 0x9E37)) & 0xFFFF;
             return id == 0 ? 1 : id;
         }
-    }
-
-    private static int bindEphemeral(Udp.Receiver receiver) {
-        for (int i = 0; i < EPHEMERAL_COUNT; i++) {
-            int port;
-            synchronized (PORT_LOCK) {
-                port = FIRST_EPHEMERAL + nextPort;
-                nextPort = (nextPort + 1) % EPHEMERAL_COUNT;
-            }
-            if (Udp.bind(port, receiver)) {
-                return port;
-            }
-        }
-        return -1;
     }
 
     /** Encodes a single-question RFC 1035 {@code IN A} query for {@code qname}. */

@@ -14,6 +14,12 @@ abstract class OpenFile {
     static final int SEEK_CUR = 1;
     static final int SEEK_END = 2;
 
+    static final int POLLIN = 0x0001;
+    static final int POLLOUT = 0x0004;
+    static final int POLLERR = 0x0008;
+    static final int POLLHUP = 0x0010;
+    static final int POLLNVAL = 0x0020;
+
     // st_mode's file types, with the bits Linux's vfat shows by default: 0777 less a umask of 022.
     static final int MODE_REGULAR = 0100755;
     static final int MODE_DIRECTORY = 0040755;
@@ -69,6 +75,11 @@ abstract class OpenFile {
     /** linux_dirent64 records into user memory at {@code buffer}, already checked writable. */
     long getdents(long buffer, long count) {
         return -SystemCalls.ENOTDIR;
+    }
+
+    /** Subset of {@code events} (plus POLLHUP/POLLERR) currently ready for poll(2). */
+    int pollEvents(int events) {
+        return events & (POLLIN | POLLOUT);
     }
 
     /** One more descriptor refers to this. */

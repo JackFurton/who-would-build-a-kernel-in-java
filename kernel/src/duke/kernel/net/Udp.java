@@ -7,6 +7,8 @@ public final class Udp {
 
     static final int HEADER = 8;
     public static final int MAX_PAYLOAD = 1500 - Ipv4.HEADER - HEADER;
+    private static final int FIRST_EPHEMERAL = 49152;
+    private static final int EPHEMERAL_COUNT = 65536 - FIRST_EPHEMERAL;
 
     /** Gets the datagrams for one port, on whichever thread read the frame, so it mustn't wait on the network. */
     public interface Receiver {
@@ -14,6 +16,7 @@ public final class Udp {
     }
 
     private static final HashMap<Integer, Receiver> receivers = new HashMap<>();
+    private static int nextEphemeral;
 
     private Udp() {
     }
@@ -26,6 +29,21 @@ public final class Udp {
             }
             receivers.put(port, receiver);
             return true;
+        }
+    }
+
+    /** Binds a free ephemeral port (49152..65535) to {@code receiver}; returns the port, or -1 if none are free. */
+    public static int bindEphemeral(Receiver receiver) {
+        synchronized (receivers) {
+            for (int i = 0; i < EPHEMERAL_COUNT; i++) {
+                int port = FIRST_EPHEMERAL + nextEphemeral;
+                nextEphemeral = (nextEphemeral + 1) % EPHEMERAL_COUNT;
+                if (!receivers.containsKey(port)) {
+                    receivers.put(port, receiver);
+                    return port;
+                }
+            }
+            return -1;
         }
     }
 

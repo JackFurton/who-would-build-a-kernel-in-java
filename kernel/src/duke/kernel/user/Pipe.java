@@ -54,6 +54,11 @@ final class Pipe {
         }
 
         @Override
+        int pollEvents(int events) {
+            return pipe.pollEvents(reads, events);
+        }
+
+        @Override
         void retain() {
             pipe.count(reads, 1);
         }
@@ -62,6 +67,25 @@ final class Pipe {
         void release() {
             pipe.count(reads, -1);
         }
+    }
+
+    private synchronized int pollEvents(boolean reads, int events) {
+        int ready = 0;
+        if (reads) {
+            if (size > 0) {
+                ready |= events & OpenFile.POLLIN;
+            }
+            if (writers == 0) {
+                ready |= OpenFile.POLLHUP;
+            }
+        } else {
+            if (readers == 0) {
+                ready |= OpenFile.POLLERR;
+            } else if (size < CAPACITY) {
+                ready |= events & OpenFile.POLLOUT;
+            }
+        }
+        return ready;
     }
 
     private synchronized void count(boolean reads, int change) {

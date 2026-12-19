@@ -253,6 +253,12 @@ public final class Tcp {
         public int remotePort() {
             return remotePort;
         }
+
+        public boolean readable() {
+            synchronized (LOCK) {
+                return in.count > 0 || finReceived || error != 0 || state == CLOSED;
+            }
+        }
     }
 
     /** Connections coming in to one port, from {@link #listen}. */
@@ -295,6 +301,12 @@ public final class Tcp {
 
         public int port() {
             return port;
+        }
+
+        public boolean readable() {
+            synchronized (LOCK) {
+                return !ready.isEmpty() || closed;
+            }
         }
     }
 
