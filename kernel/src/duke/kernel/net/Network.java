@@ -111,7 +111,8 @@ public final class Network {
         }
         Console.println("net: virtio-net " + Wire.mac(nic.mac()) + ", " + Ipv4.format(address) + "/"
                 + Integer.bitCount(netmask) + " via " + Ipv4.format(gateway)
-                + (dhcpServer != 0 ? " from DHCP server " + Ipv4.format(dhcpServer) : ", no DHCP answer so QEMU's usual address"));
+                + (dhcpServer != 0 ? " from DHCP server " + Ipv4.format(dhcpServer) : ", no DHCP answer so QEMU's usual address")
+                + (dns != 0 ? ", dns " + Ipv4.format(dns) : ""));
     }
 
     static long mac() {

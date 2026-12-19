@@ -6,6 +6,7 @@ import duke.kernel.mm.AddressSpace;
 import duke.kernel.mm.KernelAddressSpace;
 import duke.kernel.mm.PageTable;
 import duke.kernel.mm.PhysicalMemory;
+import duke.kernel.net.Dns;
 import duke.kernel.x86.Frame;
 import duke.kernel.x86.UserState;
 import duke.rt.Magic;
@@ -679,7 +680,7 @@ public final class SystemCalls {
         }
         Fat fs = Fat.mounted();
         if (fs == null) {
-            return -ENOENT;
+            return openVirtual(path, flags, access, writing);
         }
         OpenFile file;
         try {
@@ -696,9 +697,9 @@ public final class SystemCalls {
                 }
                 file = OpenFile.directory(withoutSlash(path), fs.listing(path), fs.inode(entry));
             } else if ((flags & O_DIRECTORY) != 0) {
-                return entry == null && (flags & O_CREAT) == 0 ? -ENOENT : -ENOTDIR;
+                return entry == null && (flags & O_CREAT) == 0 && virtualFile(path) == null ? -ENOENT : -ENOTDIR;
             } else if (entry == null && (flags & O_CREAT) == 0) {
-                return -ENOENT;
+                return openVirtual(path, flags, access, writing);
             } else if (entry != null && path.endsWith("/")) {
                 return -ENOTDIR;
             } else {
@@ -721,11 +722,39 @@ public final class SystemCalls {
                         : OpenFile.file(contents, fs.inode(entry));
             }
         } catch (IllegalArgumentException e) {
-            return -ENOENT;
+            return openVirtual(path, flags, access, writing);
         } catch (IllegalStateException e) {
             return -EIO;
         }
         return files().add(file, (flags & O_CLOEXEC) != 0, access);
+    }
+
+    private static final long VIRTUAL_RESOLV_INODE = 0x7FFF_0001L;
+
+    /** Virtual read-only files synthesized by the kernel when no real file exists at {@code path}. */
+    private static byte[] virtualFile(String path) {
+        if ("/etc/resolv.conf".equals(path)) {
+            return Dns.resolvConf();
+        }
+        return null;
+    }
+
+    private static long openVirtual(String path, long flags, int access, boolean writing) {
+        if (path.endsWith("/")) {
+            byte[] virtual = virtualFile(withoutSlash(path));
+            return virtual != null ? -ENOTDIR : -ENOENT;
+        }
+        byte[] virtual = virtualFile(path);
+        if (virtual == null) {
+            return -ENOENT;
+        }
+        if ((flags & O_DIRECTORY) != 0) {
+            return -ENOTDIR;
+        }
+        if (writing) {
+            return -EROFS;
+        }
+        return files().add(OpenFile.file(virtual, VIRTUAL_RESOLV_INODE), (flags & O_CLOEXEC) != 0, access);
     }
 
     /** The entry at {@code path}, or null if there's nothing there. A path through a file throws. */
@@ -915,13 +944,13 @@ public final class SystemCalls {
         }
         Fat fs = Fat.mounted();
         if (fs == null) {
-            return -ENOENT;
+            return statVirtual(path, buffer);
         }
         Fat.Entry entry;
         try {
             entry = fs.lookup(path);
         } catch (IllegalArgumentException e) {
-            return -ENOENT;
+            return statVirtual(path, buffer);
         } catch (IllegalStateException e) {
             return -EIO;
         }
@@ -930,6 +959,17 @@ public final class SystemCalls {
         }
         return putStat(buffer, entry.directory ? OpenFile.MODE_DIRECTORY : OpenFile.MODE_REGULAR,
                 entry.directory ? 0 : entry.size, fs.inode(entry));
+    }
+
+    private static long statVirtual(String path, long buffer) {
+        if (path.endsWith("/")) {
+            return virtualFile(withoutSlash(path)) != null ? -ENOTDIR : -ENOENT;
+        }
+        byte[] virtual = virtualFile(path);
+        if (virtual == null) {
+            return -ENOENT;
+        }
+        return putStat(buffer, OpenFile.MODE_REGULAR, virtual.length, VIRTUAL_RESOLV_INODE);
     }
 
     /**
@@ -957,13 +997,14 @@ public final class SystemCalls {
         }
         Fat fs = Fat.mounted();
         if (fs == null) {
-            return -ENOENT;
+            return accessVirtual(path, mode);
         }
         Fat.Entry entry;
         try {
             entry = fs.lookup(path);
         } catch (IllegalArgumentException e) {
-            return missing(fs, path);
+            long virtual = accessVirtual(path, mode);
+            return virtual != -ENOENT ? virtual : missing(fs, path);
         } catch (IllegalStateException e) {
             return -EIO;
         }
@@ -976,6 +1017,20 @@ public final class SystemCalls {
         int bits = entry.directory ? OpenFile.MODE_DIRECTORY : OpenFile.MODE_REGULAR;
         if ((mode & 1) != 0 && (bits & 0111) == 0) {
             return -EACCES;
+        }
+        return 0;
+    }
+
+    private static long accessVirtual(String path, long mode) {
+        if (path.endsWith("/")) {
+            return virtualFile(withoutSlash(path)) != null ? -ENOTDIR : -ENOENT;
+        }
+        byte[] virtual = virtualFile(path);
+        if (virtual == null) {
+            return -ENOENT;
+        }
+        if ((mode & 2) != 0) {
+            return -EROFS;
         }
         return 0;
     }

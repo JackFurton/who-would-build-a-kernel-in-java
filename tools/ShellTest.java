@@ -182,26 +182,31 @@ public class ShellTest {
             failures += check("a quoted pipe is an argument", () -> type(serial, "run /bin/cat \"|\"\n"),
                     "/bin/cat: exit status 1");
             failures += booted("an address from DHCP",
-                    "net: virtio-net 52:54:00:12:34:56, 10.0.3.15/24 via 10.0.3.2 from DHCP server 10.0.3.2");
+                    "net: virtio-net 52:54:00:12:34:56, 10.0.3.15/24 via 10.0.3.2 from DHCP server 10.0.3.2, dns 10.0.3.3");
             failures += check("ping the gateway", () -> type(serial, "ping 10.0.3.2\n"), "3 sent, 3 received");
             failures += check("ping sends the requested count", () -> type(serial, "ping -c 1 10.0.3.2\n"),
                     "1 sent, 1 received");
             failures += check("ping rejects a nonnumeric count", () -> type(serial, "ping -c x 10.0.3.2\n"),
-                    "usage: ping [-c <count>] <a.b.c.d>");
+                    "usage: ping [-c <count>] <host>");
             failures += check("ping rejects a zero count", () -> type(serial, "ping -c 0 10.0.3.2\n"),
-                    "usage: ping [-c <count>] <a.b.c.d>");
+                    "usage: ping [-c <count>] <host>");
             failures += check("ping an address nobody has", () -> type(serial, "ping 10.0.3.99\n"),
                     "ping: 10.0.3.99: no ARP reply from 10.0.3.99");
             failures += check("ping needs an address", () -> type(serial, "ping 10.0.2\n"),
-                    "usage: ping [-c <count>] <a.b.c.d>");
+                    "usage: ping [-c <count>] <host>");
             failures += check("ping loopback", () -> type(serial, "ping 127.0.0.1\n"), "3 sent, 3 received");
+            failures += check("ping localhost", () -> type(serial, "ping -c 1 localhost\n"), "1 sent, 1 received");
+            failures += check("cat /etc/resolv.conf", () -> type(serial, "cat /etc/resolv.conf\n"),
+                    "nameserver 10.0.3.3");
+            failures += check("a program reads /etc/resolv.conf", () -> type(serial, "run /bin/cat /etc/resolv.conf\n"),
+                    "nameserver 10.0.3.3");
             failures += check("help lists the ping count option", () -> type(serial, "help\n"),
                     "ping [-c <count>] <address>");
             failures += check("tcp to a server on the host",
                     () -> type(serial, "nc 10.0.3.2 " + server.getLocalPort() + " hello over tcp\n"), reply("hello over tcp"));
             failures += check("tcp to a port nobody listens on", () -> type(serial, "nc 10.0.3.2 " + closedPort + " hello\n"),
                     "nc: 10.0.3.2:" + closedPort + ": connection refused");
-            failures += check("nc needs a port", () -> type(serial, "nc 10.0.3.2\n"), "usage: nc <a.b.c.d> <port> [text]");
+            failures += check("nc needs a port", () -> type(serial, "nc 10.0.3.2\n"), "usage: nc <host> <port> [text]");
             failures += check("httpd", () -> type(serial, "httpd\n"), "httpd: serving on port 80");
             failures += check("httpd once a port", () -> type(serial, "httpd 80\n"), "httpd: port 80 is taken");
             failures += fetch("http get", httpPort, "GET /hello.txt HTTP/1.1", "HTTP/1.1 200 OK",

@@ -4,6 +4,7 @@ import duke.boot.Limine;
 import duke.kernel.acpi.Madt;
 import duke.kernel.fs.Fat;
 import duke.kernel.mm.PhysicalMemory;
+import duke.kernel.net.Dns;
 import duke.kernel.net.Httpd;
 import duke.kernel.net.Icmp;
 import duke.kernel.net.Ipv4;
@@ -253,42 +254,39 @@ public final class Shell {
             }
             case "ping" -> {
                 int count = 3;
-                Integer address = null;
+                String target = null;
                 if (words.size() == 2) {
-                    address = Ipv4.parse(words.get(1));
+                    target = words.get(1);
                 } else if (words.size() == 4 && words.get(1).equals("-c")) {
                     count = positiveCount(words.get(2));
                     if (count > 0) {
-                        address = Ipv4.parse(words.get(3));
+                        target = words.get(3);
                     }
                 }
-
-                if (address == null || count == 0) {
-                    Console.println("usage: ping [-c <count>] <a.b.c.d>");
-                } else if (!Network.up() && !Ipv4.loopback(address)) {
-                    Console.println("ping: no network device");
-                } else if (Network.address() == 0 && !Ipv4.loopback(address)) {
-                    Console.println("ping: no address yet");
+                if (target == null || count == 0 || (Ipv4.parse(target) == null && !Dns.isValidHostname(target))) {
+                    Console.println("usage: ping [-c <count>] <host>");
                 } else {
-                    Icmp.ping(address, count);
+                    Integer address = resolveHost("ping", target);
+                    if (address != null) {
+                        Icmp.ping(address, count);
+                    }
                 }
             }
             case "nc" -> {
-                Integer address = words.size() >= 3 ? Ipv4.parse(words.get(1)) : null;
+                String target = words.size() >= 3 ? words.get(1) : null;
                 int port = words.size() >= 3 ? port(words.get(2)) : 0;
-                if (address == null || port == 0) {
-                    Console.println("usage: nc <a.b.c.d> <port> [text]");
-                } else if (!Network.up() && !Ipv4.loopback(address)) {
-                    Console.println("nc: no network device");
-                } else if (Network.address() == 0 && !Ipv4.loopback(address)) {
-                    Console.println("nc: no address yet");
+                if (target == null || port == 0 || (Ipv4.parse(target) == null && !Dns.isValidHostname(target))) {
+                    Console.println("usage: nc <host> <port> [text]");
                 } else {
-                    StringBuilder text = null;
-                    for (int i = 3; i < words.size(); i++) {
-                        text = text == null ? new StringBuilder() : text.append(' ');
-                        text.append(words.get(i));
+                    Integer address = resolveHost("nc", target);
+                    if (address != null) {
+                        StringBuilder text = null;
+                        for (int i = 3; i < words.size(); i++) {
+                            text = text == null ? new StringBuilder() : text.append(' ');
+                            text.append(words.get(i));
+                        }
+                        nc(address, port, text == null ? null : text.toString());
                     }
-                    nc(address, port, text == null ? null : text.toString());
                 }
             }
             case "httpd" -> {
@@ -438,16 +436,27 @@ public final class Shell {
 
     private static void cat(String path) {
         Fat fs = Fat.mounted();
-        if (fs == null) {
-            Console.println("cat: no filesystem mounted");
-            return;
-        }
-        byte[] contents;
-        try {
-            contents = fs.read(path);
-        } catch (IllegalArgumentException e) {
-            Console.println("cat: " + e.getMessage());
-            return;
+        byte[] contents = null;
+        if (fs != null) {
+            try {
+                contents = fs.read(path);
+            } catch (IllegalArgumentException e) {
+                if (path.equals("/etc/resolv.conf")) {
+                    contents = Dns.resolvConf();
+                }
+                if (contents == null) {
+                    Console.println("cat: " + e.getMessage());
+                    return;
+                }
+            }
+        } else {
+            if (path.equals("/etc/resolv.conf")) {
+                contents = Dns.resolvConf();
+            }
+            if (contents == null) {
+                Console.println("cat: no filesystem mounted");
+                return;
+            }
         }
         StringBuilder text = new StringBuilder();
         for (byte b : contents) {
@@ -457,6 +466,46 @@ public final class Shell {
         if (contents.length > 0 && contents[contents.length - 1] != '\n') {
             Console.println("");
         }
+    }
+
+    /**
+     * Resolves an IPv4 literal or DNS hostname for {@code command}, printing a diagnostic and
+     * returning null if the network isn't ready or the name doesn't resolve.
+     */
+    private static Integer resolveHost(String command, String target) {
+        Integer literal = Ipv4.parse(target);
+        if (literal != null) {
+            if (!Network.up() && !Ipv4.loopback(literal)) {
+                Console.println(command + ": no network device");
+                return null;
+            }
+            if (Network.address() == 0 && !Ipv4.loopback(literal)) {
+                Console.println(command + ": no address yet");
+                return null;
+            }
+            return literal;
+        }
+        if (target.equalsIgnoreCase("localhost") || target.equalsIgnoreCase("localhost.")) {
+            return Dns.resolve(target);
+        }
+        if (!Network.up()) {
+            Console.println(command + ": no network device");
+            return null;
+        }
+        if (Network.address() == 0) {
+            Console.println(command + ": no address yet");
+            return null;
+        }
+        if (Network.dns() == 0) {
+            Console.println(command + ": no DNS server");
+            return null;
+        }
+        Integer resolved = Dns.resolve(target);
+        if (resolved == null) {
+            Console.println(command + ": unknown host: " + target);
+            return null;
+        }
+        return resolved;
     }
 
     private static void touch(String path) {
