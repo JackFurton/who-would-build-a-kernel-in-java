@@ -526,6 +526,160 @@ class CompilerTest {
         assertTrue(image.isDefined("duke/test/Entry.gvnCommutative(III[I)I"));
     }
 
+    @Test
+    void ssaLicmAndPeepholes() throws IOException {
+        Path classes = compile("""
+                package duke.test;
+                public final class Entry {
+                    static int sink;
+                    static int helper(int v) {
+                        sink += v;
+                        return sink;
+                    }
+                    static int licmArrayAndPure(int[] a, int scale, int bias) {
+                        int sum = 0;
+                        for (int i = 0; i < a.length; i++) {
+                            int factor = scale * bias + 7;
+                            sum += a[i] + factor;
+                        }
+                        return sum;
+                    }
+                    static int licmNested(int[] a, int rows, int x, int y) {
+                        int sum = 0;
+                        for (int r = 0; r < rows; r++) {
+                            for (int i = 0; i < a.length; i++) {
+                                sum += a[i] + (x * y);
+                            }
+                        }
+                        return sum;
+                    }
+                    static int licmTryCatchSafe(int[] a, int n) {
+                        int sum = 0;
+                        for (int i = 0; i < n; i++) {
+                            try {
+                                sum += a.length;
+                            } catch (NullPointerException e) {
+                                return -1;
+                            }
+                        }
+                        return sum;
+                    }
+                    static int bitTestInt(int flags, int n) {
+                        int count = 0;
+                        for (int i = 0; i < n; i++) {
+                            if ((flags & 0x200) != 0) {
+                                count++;
+                            }
+                            flags ^= i;
+                        }
+                        return count;
+                    }
+                    static int bitTestLong(long flags, int n) {
+                        int count = 0;
+                        for (int i = 0; i < n; i++) {
+                            if ((flags & 0x200L) != 0L) {
+                                count++;
+                            }
+                            flags ^= i;
+                        }
+                        return count;
+                    }
+                    static int bitTestMultiUse(int flags, int n) {
+                        int sum = 0;
+                        for (int i = 0; i < n; i++) {
+                            int m = flags & 0x200;
+                            if (m != 0) {
+                                sum += m;
+                            }
+                            flags ^= i;
+                        }
+                        return sum;
+                    }
+                    static int threeAddressLea(int a, int b, int n) {
+                        int acc = 0;
+                        for (int i = 0; i < n; i++) {
+                            int x = a + 1;
+                            int y = a + b;
+                            int z = b - 3;
+                            acc ^= x ^ y ^ z;
+                            a += 2;
+                            b += 3;
+                        }
+                        return acc ^ a ^ b;
+                    }
+                    static long negLongImm(long x, int n) {
+                        for (int i = 0; i < n; i++) {
+                            x = (x == -1L) ? -100L : x + i;
+                        }
+                        return x;
+                    }
+                    static int spillAluAndCmp(int a, int b, int c) {
+                        helper(c);
+                        int r = (a + b) - c;
+                        if (a < b) {
+                            r += b;
+                        }
+                        if (10 < c) {
+                            r -= a;
+                        }
+                        return r;
+                    }
+                    public static void main() {
+                        int[] a = new int[4];
+                        licmArrayAndPure(a, 3, 5);
+                        licmNested(a, 2, 3, 4);
+                        licmTryCatchSafe(a, 2);
+                        bitTestInt(0x200, 4);
+                        bitTestLong(0x200L, 4);
+                        bitTestMultiUse(0x200, 4);
+                        threeAddressLea(4, 9, 4);
+                        negLongImm(-1L, 4);
+                        spillAluAndCmp(1, 2, 3);
+                    }
+                }
+                """);
+        Compiler ssa = new Compiler(ClassPool.load(classes));
+        Image image = ssa.compile("duke/test/Entry", "main");
+        String oobSym = "duke/rt/Runtime.arrayIndexOutOfBounds(II)V";
+
+        for (String name : List.of(
+                "duke/test/Entry.licmArrayAndPure([III)I",
+                "duke/test/Entry.licmNested([IIII)I")) {
+            Image.Symbol sym = image.symbols().stream().filter(s -> s.name().equals(name)).findFirst().orElseThrow();
+            boolean hasOob = sym.section().relocs().stream()
+                    .anyMatch(r -> r.offset() >= sym.offset() && r.offset() < sym.offset() + sym.size()
+                            && r.symbol().equals(oobSym));
+            assertFalse(hasOob, "expected hoisted array length to enable BCE in " + name);
+        }
+
+        // Single-use (flags & 0x200) != 0 should fuse to IF_TEST and emit test r/m, imm32 (0xf7 ... 00 02 00 00).
+        for (String name : List.of(
+                "duke/test/Entry.bitTestInt(II)I",
+                "duke/test/Entry.bitTestLong(JI)I")) {
+            Image.Symbol sym = image.symbols().stream().filter(s -> s.name().equals(name)).findFirst().orElseThrow();
+            String code = HexFormat.of().formatHex(sym.section().toByteArray(), sym.offset(), sym.offset() + sym.size());
+            assertTrue(code.contains("f7") && code.contains("00020000"),
+                    "expected fused test imm32 in " + name + ": " + code);
+        }
+
+        // Non-destructive adds/subs with live sources should emit 3-address lea (opcode 0x8d).
+        Image.Symbol leaSym = image.symbols().stream()
+                .filter(s -> s.name().equals("duke/test/Entry.threeAddressLea(III)I")).findFirst().orElseThrow();
+        String leaCode = HexFormat.of().formatHex(leaSym.section().toByteArray(), leaSym.offset(), leaSym.offset() + leaSym.size());
+        assertTrue(leaCode.contains("8d"), "expected 3-address lea in threeAddressLea: " + leaCode);
+
+        // Negative 32-bit long immediate should use 7-byte REX.W C7 /0 id instead of 10-byte movabs.
+        Image.Symbol negSym = image.symbols().stream()
+                .filter(s -> s.name().equals("duke/test/Entry.negLongImm(JI)J")).findFirst().orElseThrow();
+        String negCode = HexFormat.of().formatHex(negSym.section().toByteArray(), negSym.offset(), negSym.offset() + negSym.size());
+        assertTrue(negCode.contains("c7") && negCode.contains("9cffffff"),
+                "expected 7-byte sign-extended movImm64 for -100L in negLongImm: " + negCode);
+
+        assertTrue(image.isDefined("duke/test/Entry.licmTryCatchSafe([II)I"));
+        assertTrue(image.isDefined("duke/test/Entry.bitTestMultiUse(II)I"));
+        assertTrue(image.isDefined("duke/test/Entry.spillAluAndCmp(III)I"));
+    }
+
     /** Compiles the kernel sources plus {@code extra} (each a full compilation unit in package duke.test). */
     private Path compile(String... extra) throws IOException {
         Path out = tmp.resolve("classes");

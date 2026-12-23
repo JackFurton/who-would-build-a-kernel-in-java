@@ -115,6 +115,7 @@ final class SsaIr {
         IF_CMP,
         IF_LONG_CMP,
         IF_NULL,
+        IF_TEST,
         TABLE_SWITCH,
         LOOKUP_SWITCH,
         RETURN,
@@ -265,7 +266,7 @@ final class SsaIr {
 
         boolean isTerminator() {
             return switch (op) {
-                case GOTO, IF_ZERO, IF_CMP, IF_LONG_CMP, IF_NULL,
+                case GOTO, IF_ZERO, IF_CMP, IF_LONG_CMP, IF_NULL, IF_TEST,
                         TABLE_SWITCH, LOOKUP_SWITCH, RETURN, THROW -> true;
                 default -> false;
             };

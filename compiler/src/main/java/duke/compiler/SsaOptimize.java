@@ -12,10 +12,12 @@ import java.lang.reflect.AccessFlag;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -23,8 +25,9 @@ import java.util.Set;
 
 /**
  * Sound SSA optimization passes: trivial phi elimination, constant folding, algebraic identities,
- * {@code lcmp + if*} branch fusion, dominator-tree GVN (CSE), null/divisor fact propagation,
- * range-based array bounds-check elimination, and dead code elimination.
+ * {@code lcmp + if*} and {@code and + ifeq/ifne} branch fusion, dominator-tree GVN (CSE),
+ * natural-loop LICM, null/divisor fact propagation, range-based array bounds-check elimination,
+ * and dead code elimination.
  */
 final class SsaOptimize {
 
@@ -41,7 +44,15 @@ final class SsaOptimize {
             cleanup(fn);
         }
         markDivisorFacts(fn, dom);
-        markNullFacts(fn, dom);
+        List<Set<Value>> nonNullAfter = markNullFacts(fn, dom);
+        if (licm(fn, dom, nonNullAfter)) {
+            cleanup(fn);
+            if (gvn(fn, dom)) {
+                cleanup(fn);
+            }
+            markDivisorFacts(fn, dom);
+            markNullFacts(fn, dom);
+        }
         markBoundsFacts(fn, dom);
     }
 
@@ -208,8 +219,7 @@ final class SsaOptimize {
 
     private record ExprKey(Op op, Type type, Object extra, Object a0, Object a1) {}
 
-    private static boolean gvn(Function fn, DomTree dom) {
-        boolean isInit = "<init>".equals(fn.method.name());
+    private static Set<String> collectWrittenFields(Function fn) {
         Set<String> writtenFields = new HashSet<>();
         for (Block b : fn.blocks) {
             for (Insn ins : b.insns) {
@@ -218,6 +228,22 @@ final class SsaOptimize {
                 }
             }
         }
+        return writtenFields;
+    }
+
+    private static boolean isImmutableGetField(Insn ins, boolean isInit, Set<String> writtenFields) {
+        if (isInit || ins.op != Op.GETFIELD || !(ins.extra instanceof ClassPool.ResolvedField f)) {
+            return false;
+        }
+        if (!f.field().flags().has(AccessFlag.FINAL) || f.field().flags().has(AccessFlag.VOLATILE)) {
+            return false;
+        }
+        return !writtenFields.contains(f.ownerName() + "." + f.name());
+    }
+
+    private static boolean gvn(Function fn, DomTree dom) {
+        boolean isInit = "<init>".equals(fn.method.name());
+        Set<String> writtenFields = collectWrittenFields(fn);
         Map<ExprKey, Value> table = new HashMap<>();
         Map<Value, Value> replacements = new HashMap<>();
         Set<Insn> redundant = new HashSet<>();
@@ -304,16 +330,11 @@ final class SsaOptimize {
                             argKey(resolve(ins.args[0], replacements)), null)
                     : null;
             case GETFIELD -> {
-                if (isInit || !(ins.extra instanceof ClassPool.ResolvedField f)) {
+                if (!isImmutableGetField(ins, isInit, writtenFields)) {
                     yield null;
                 }
-                if (!f.field().flags().has(AccessFlag.FINAL) || f.field().flags().has(AccessFlag.VOLATILE)) {
-                    yield null;
-                }
+                ClassPool.ResolvedField f = (ClassPool.ResolvedField) ins.extra;
                 String fieldKey = f.ownerName() + "." + f.name();
-                if (writtenFields.contains(fieldKey)) {
-                    yield null;
-                }
                 yield new ExprKey(ins.op, ins.result.type, fieldKey,
                         argKey(resolve(ins.args[0], replacements)), null);
             }
@@ -351,14 +372,304 @@ final class SsaOptimize {
         return a.toString().compareTo(b.toString());
     }
 
+    // ── Natural-loop LICM ─────────────────────────────────────────────────────
+
+    private record NaturalLoop(Block header, Block preheader, boolean[] inLoop,
+            List<Block> blocks, List<Block> latches) {}
+
+    /**
+     * Hoists loop-invariant instructions into each natural loop's unique fallthrough preheader.
+     * Processes loops innermost-first so invariants cascade out of nested loops.
+     */
+    private static boolean licm(Function fn, DomTree dom, List<Set<Value>> nonNullAfter) {
+        int nBlocks = fn.blocks.size();
+        Map<Integer, List<Block>> headerLatches = new LinkedHashMap<>();
+        for (Block latch : fn.blocks) {
+            if (dom.idom[latch.id] == -1) {
+                continue;
+            }
+            for (Block succ : latch.succs) {
+                if (succ.id != 0 && !succ.isHandler && dom.dominates(succ.id, latch.id)) {
+                    headerLatches.computeIfAbsent(succ.id, k -> new ArrayList<>()).add(latch);
+                }
+            }
+        }
+        if (headerLatches.isEmpty()) {
+            return false;
+        }
+
+        List<NaturalLoop> loops = new ArrayList<>();
+        for (Map.Entry<Integer, List<Block>> e : headerLatches.entrySet()) {
+            int headerId = e.getKey();
+            Block header = fn.blocks.get(headerId);
+            List<Block> latches = e.getValue();
+
+            boolean[] inLoop = new boolean[nBlocks];
+            List<Block> loopBlocks = new ArrayList<>();
+            inLoop[headerId] = true;
+            loopBlocks.add(header);
+            Deque<Block> work = new ArrayDeque<>();
+            for (Block latch : latches) {
+                if (!inLoop[latch.id]) {
+                    inLoop[latch.id] = true;
+                    loopBlocks.add(latch);
+                    work.push(latch);
+                }
+            }
+            while (!work.isEmpty()) {
+                Block u = work.pop();
+                for (Block p : u.preds) {
+                    if (dom.idom[p.id] != -1 && !inLoop[p.id]) {
+                        inLoop[p.id] = true;
+                        loopBlocks.add(p);
+                        work.push(p);
+                    }
+                }
+            }
+
+            // Require a single-entry natural loop.
+            boolean reducible = true;
+            for (Block b : loopBlocks) {
+                if (!dom.dominates(headerId, b.id)) {
+                    reducible = false;
+                    break;
+                }
+            }
+            if (!reducible) {
+                continue;
+            }
+
+            // Require a unique unconditional fallthrough preheader dominating header.
+            Block preheader = null;
+            int outsidePreds = 0;
+            for (Block p : header.preds) {
+                if (dom.idom[p.id] != -1 && !inLoop[p.id]) {
+                    preheader = p;
+                    outsidePreds++;
+                }
+            }
+            if (outsidePreds != 1 || !dom.dominates(preheader.id, headerId)) {
+                continue;
+            }
+            Insn preTerm = preheader.terminator();
+            if (preTerm == null || preTerm.op != Op.GOTO || preTerm.target != header || preheader.succs.size() != 1) {
+                continue;
+            }
+            // Keep blocks in bytecode order so chains inside the loop hoist cleanly.
+            loopBlocks.sort(Comparator.comparingInt(b -> b.id));
+            loops.add(new NaturalLoop(header, preheader, inLoop, loopBlocks, latches));
+        }
+        if (loops.isEmpty()) {
+            return false;
+        }
+
+        // Innermost loops first so hoisted values can continue up through enclosing loops.
+        loops.sort(Comparator.comparingInt(l -> l.blocks().size()));
+
+        int[] defBlock = new int[fn.nextValueId];
+        Arrays.fill(defBlock, -1);
+        for (Block b : fn.blocks) {
+            for (Phi phi : b.phis) {
+                defBlock[phi.result.id] = b.id;
+            }
+            for (Insn ins : b.insns) {
+                if (ins.result != null) {
+                    defBlock[ins.result.id] = b.id;
+                }
+            }
+        }
+
+        boolean isInit = "<init>".equals(fn.method.name());
+        Set<String> writtenFields = collectWrittenFields(fn);
+        boolean anyMoved = false;
+
+        for (NaturalLoop loop : loops) {
+            Block header = loop.header();
+            Block preheader = loop.preheader();
+            boolean[] inLoop = loop.inLoop();
+            Set<Value> preNonNull = new HashSet<>(nonNullAfter.get(preheader.id));
+
+            List<Block> spineBlocks = new ArrayList<>();
+            for (Block b : loop.blocks()) {
+                if (b == header) {
+                    continue;
+                }
+                boolean domAllLatches = true;
+                for (Block latch : loop.latches()) {
+                    if (!dom.dominates(b.id, latch.id)) {
+                        domAllLatches = false;
+                        break;
+                    }
+                }
+                if (domAllLatches) {
+                    spineBlocks.add(b);
+                }
+            }
+
+            boolean hoisted = true;
+            while (hoisted) {
+                hoisted = false;
+
+                // 1. Header: executes unconditionally on loop entry.
+                boolean prefixSafe = fn.catches.isEmpty();
+                Iterator<Insn> hit = header.insns.iterator();
+                while (hit.hasNext()) {
+                    Insn ins = hit.next();
+                    if (ins.isTerminator()) {
+                        break;
+                    }
+                    if (ins.result != null && ins.result.isRematerializable()) {
+                        continue;
+                    }
+                    if (isHoistablePure(ins)) {
+                        if (isLoopInvariant(ins, inLoop, defBlock, dom, preheader.id)) {
+                            hit.remove();
+                            insertBeforeTerminator(preheader, ins);
+                            defBlock[ins.result.id] = preheader.id;
+                            hoisted = true;
+                            anyMoved = true;
+                        }
+                        continue;
+                    }
+                    if (ins.op == Op.NULL_CHECK) {
+                        if (isLoopInvariant(ins, inLoop, defBlock, dom, preheader.id)) {
+                            if (preNonNull.contains(ins.args[0])) {
+                                hit.remove();
+                                hoisted = true;
+                                anyMoved = true;
+                                continue;
+                            }
+                            if (prefixSafe) {
+                                hit.remove();
+                                insertBeforeTerminator(preheader, ins);
+                                preNonNull.add(ins.args[0]);
+                                hoisted = true;
+                                anyMoved = true;
+                                continue;
+                            }
+                        }
+                        prefixSafe = false;
+                        continue;
+                    }
+                    if (ins.op == Op.ARRAY_LENGTH || isImmutableGetField(ins, isInit, writtenFields)) {
+                        if (isLoopInvariant(ins, inLoop, defBlock, dom, preheader.id)) {
+                            boolean knownNonNull = preNonNull.contains(ins.args[0]);
+                            if (knownNonNull || prefixSafe) {
+                                ins.nonNull = knownNonNull;
+                                hit.remove();
+                                insertBeforeTerminator(preheader, ins);
+                                defBlock[ins.result.id] = preheader.id;
+                                preNonNull.add(ins.args[0]);
+                                hoisted = true;
+                                anyMoved = true;
+                                continue;
+                            }
+                        }
+                        if (!ins.nonNull) {
+                            prefixSafe = false;
+                        }
+                        continue;
+                    }
+                    prefixSafe = false;
+                }
+
+                // 2. Non-header spine blocks (dominating all latches): only non-throwing invariants.
+                for (Block b : spineBlocks) {
+                    Iterator<Insn> bit = b.insns.iterator();
+                    while (bit.hasNext()) {
+                        Insn ins = bit.next();
+                        if (ins.isTerminator()) {
+                            break;
+                        }
+                        if (ins.result != null && ins.result.isRematerializable()) {
+                            continue;
+                        }
+                        if (isHoistablePure(ins)) {
+                            if (isLoopInvariant(ins, inLoop, defBlock, dom, preheader.id)) {
+                                bit.remove();
+                                insertBeforeTerminator(preheader, ins);
+                                defBlock[ins.result.id] = preheader.id;
+                                hoisted = true;
+                                anyMoved = true;
+                            }
+                        } else if ((ins.op == Op.ARRAY_LENGTH || isImmutableGetField(ins, isInit, writtenFields))
+                                && isLoopInvariant(ins, inLoop, defBlock, dom, preheader.id)
+                                && preNonNull.contains(ins.args[0])) {
+                            ins.nonNull = true;
+                            bit.remove();
+                            insertBeforeTerminator(preheader, ins);
+                            defBlock[ins.result.id] = preheader.id;
+                            hoisted = true;
+                            anyMoved = true;
+                        }
+                    }
+                }
+            }
+
+            nonNullAfter.set(preheader.id, preNonNull);
+        }
+        return anyMoved;
+    }
+
+    private static void insertBeforeTerminator(Block block, Insn ins) {
+        int pos = block.insns.size();
+        if (pos > 0 && block.insns.get(pos - 1).isTerminator()) {
+            pos--;
+        }
+        block.insns.add(pos, ins);
+    }
+
+    private static boolean isLoopInvariant(Insn ins, boolean[] inLoop, int[] defBlock, DomTree dom, int preheaderId) {
+        for (Value a : ins.args) {
+            if (a.isRematerializable()) {
+                continue;
+            }
+            int db = defBlock[a.id];
+            if (db == -1) {
+                continue;
+            }
+            if (inLoop[db] || !dom.dominates(db, preheaderId)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Unconditionally pure, non-throwing instructions safe to hoist without relying on loop-internal
+     * divisor facts.
+     */
+    private static boolean isHoistablePure(Insn ins) {
+        if (ins.result == null || ins.result.isRematerializable()) {
+            return false;
+        }
+        return switch (ins.op) {
+            case IADD, ISUB, IMUL, INEG, IAND, IOR, IXOR, ISHL, ISHR, IUSHR,
+                    LADD, LSUB, LMUL, LNEG, LAND, LOR, LXOR, LSHL, LSHR, LUSHR, LCMP,
+                    FADD, FSUB, FMUL, FDIV, FREM, FNEG, FCMPL, FCMPG,
+                    DADD, DSUB, DMUL, DDIV, DREM, DNEG, DCMPL, DCMPG,
+                    I2L, L2I, I2B, I2C, I2S,
+                    I2F, I2D, L2F, L2D, F2D, D2F, F2I, F2L, D2I, D2L -> true;
+            case IDIV, IREM -> ins.args[1].isConstInt() && ins.args[1].constInt() != 0;
+            case LDIV, LREM -> ins.args[1].isConstLong() && ins.args[1].constLong() != 0L;
+            case MAGIC -> "sqrt".equals(ins.name);
+            default -> false;
+        };
+    }
+
     // ── Dominator-tree null-fact propagation ──────────────────────────────────
 
     /**
      * Propagates proven non-null SSA values ({@code this}, allocations, string/class constants,
      * caught exceptions, dominating {@code != null} checks, and dominating dereferences) down the
      * dominator tree to remove redundant {@code NULL_CHECK}s and mark dereferences {@code nonNull}.
+     * Returns the set of values proven non-null at the end of each block.
      */
-    private static void markNullFacts(Function fn, DomTree dom) {
+    private static List<Set<Value>> markNullFacts(Function fn, DomTree dom) {
+        List<Set<Value>> nonNullAfter = new ArrayList<>(fn.blocks.size());
+        for (int i = 0; i < fn.blocks.size(); i++) {
+            nonNullAfter.add(Set.of());
+        }
         Set<Value> nonNull = new HashSet<>();
         if (!fn.method.is(AccessFlag.STATIC) && !fn.params.isEmpty()) {
             nonNull.add(fn.params.get(0));
@@ -371,11 +682,13 @@ final class SsaOptimize {
             }
         }
         for (Block rootChild : dom.children.get(dom.root)) {
-            markNullBlock(dom, rootChild, dom.root, nonNull);
+            markNullBlock(dom, rootChild, dom.root, nonNull, nonNullAfter);
         }
+        return nonNullAfter;
     }
 
-    private static void markNullBlock(DomTree dom, Block b, int parentId, Set<Value> nonNull) {
+    private static void markNullBlock(DomTree dom, Block b, int parentId,
+            Set<Value> nonNull, List<Set<Value>> nonNullAfter) {
         List<Value> added = new ArrayList<>();
         if (parentId != dom.root && b.preds.size() == 1 && b.preds.get(0).id == parentId) {
             Insn term = b.preds.get(0).terminator();
@@ -432,8 +745,9 @@ final class SsaOptimize {
             }
         }
 
+        nonNullAfter.set(b.id, Set.copyOf(nonNull));
         for (Block child : dom.children.get(b.id)) {
-            markNullBlock(dom, child, b.id, nonNull);
+            markNullBlock(dom, child, b.id, nonNull, nonNullAfter);
         }
         for (Value v : added) {
             nonNull.remove(v);
@@ -1210,6 +1524,7 @@ final class SsaOptimize {
     }
 
     private static boolean foldConstantsAndFuse(Function fn) {
+        int[] uses = countUses(fn);
         Map<Value, Value> replacements = new HashMap<>();
         boolean changed = false;
         for (Block b : fn.blocks) {
@@ -1229,6 +1544,35 @@ final class SsaOptimize {
                     ins.args = new Value[] {lcmp.args[0], lcmp.args[1]};
                     changed = true;
                     continue;
+                }
+                // Fuse single-use (a & b) ==/!= 0 into IF_TEST so codegen emits a single test instruction.
+                if (ins.op == Op.IF_ZERO && (ins.cond == Cond.E || ins.cond == Cond.NE)
+                        && ins.args[0].def != null && ins.args[0].def.op == Op.IAND
+                        && uses[ins.args[0].id] == 1) {
+                    Insn and = ins.args[0].def;
+                    ins.op = Op.IF_TEST;
+                    ins.args = new Value[] {and.args[0], and.args[1]};
+                    changed = true;
+                    continue;
+                }
+                if (ins.op == Op.IF_CMP && ins.args[0].type == Type.INT
+                        && (ins.cond == Cond.E || ins.cond == Cond.NE)) {
+                    Insn and = singleUseAndComparedToZero(ins.args[0], ins.args[1], Op.IAND, uses);
+                    if (and != null) {
+                        ins.op = Op.IF_TEST;
+                        ins.args = new Value[] {and.args[0], and.args[1]};
+                        changed = true;
+                        continue;
+                    }
+                }
+                if (ins.op == Op.IF_LONG_CMP && (ins.cond == Cond.E || ins.cond == Cond.NE)) {
+                    Insn and = singleUseAndComparedToZero(ins.args[0], ins.args[1], Op.LAND, uses);
+                    if (and != null) {
+                        ins.op = Op.IF_TEST;
+                        ins.args = new Value[] {and.args[0], and.args[1]};
+                        changed = true;
+                        continue;
+                    }
                 }
                 // Algebraic identities & constant folding.
                 Value simplified = simplify(ins);
@@ -1406,7 +1750,17 @@ final class SsaOptimize {
         ins.imm = value;
     }
 
-    private static boolean eliminateDeadCode(Function fn) {
+    private static Insn singleUseAndComparedToZero(Value a, Value b, Op andOp, int[] uses) {
+        if (isZeroConst(b) && a.def != null && a.def.op == andOp && uses[a.id] == 1) {
+            return a.def;
+        }
+        if (isZeroConst(a) && b.def != null && b.def.op == andOp && uses[b.id] == 1) {
+            return b.def;
+        }
+        return null;
+    }
+
+    private static int[] countUses(Function fn) {
         int[] uses = new int[fn.nextValueId];
         for (Block b : fn.blocks) {
             for (Phi phi : b.phis) {
@@ -1422,6 +1776,11 @@ final class SsaOptimize {
                 }
             }
         }
+        return uses;
+    }
+
+    private static boolean eliminateDeadCode(Function fn) {
+        int[] uses = countUses(fn);
         boolean changed = false;
         for (Block b : fn.blocks) {
             Iterator<Phi> pit = b.phis.iterator();

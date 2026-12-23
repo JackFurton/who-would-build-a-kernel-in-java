@@ -410,7 +410,7 @@ final class SsaMethodCompiler {
                     jumpBlock(ins.target);
                 }
             }
-            case IF_ZERO, IF_CMP, IF_LONG_CMP, IF_NULL -> emitConditionalBranch(block, ins, nextBlock);
+            case IF_ZERO, IF_CMP, IF_LONG_CMP, IF_NULL, IF_TEST -> emitConditionalBranch(block, ins, nextBlock);
             case TABLE_SWITCH -> emitTableSwitch(ins);
             case LOOKUP_SWITCH -> emitLookupSwitch(ins);
             case RETURN -> emitReturn(ins);
@@ -441,16 +441,43 @@ final class SsaMethodCompiler {
         }
         Reg d = dstReg(ins.result, RAX);
         if (isImm32(rhs, wide)) {
+            int imm = imm32(rhs, wide);
+            if ((alu == Alu.ADD || (alu == Alu.SUB && imm != Integer.MIN_VALUE))
+                    && lhs.location instanceof RegLoc(Reg rl) && rl != d) {
+                int disp = (alu == Alu.ADD) ? imm : -imm;
+                if (wide) {
+                    a.lea(d, Mem.at(rl, disp));
+                } else {
+                    a.lea32(d, Mem.at(rl, disp));
+                }
+                finishDst(ins.result, d);
+                return;
+            }
             loadTo(lhs, d);
-            a.aluImm(alu, wide, d, imm32(rhs, wide));
+            a.aluImm(alu, wide, d, imm);
+            finishDst(ins.result, d);
+            return;
+        }
+        if (alu == Alu.ADD
+                && lhs.location instanceof RegLoc(Reg rl) && rl != d
+                && rhs.location instanceof RegLoc(Reg rr) && rr != d) {
+            if (wide) {
+                a.lea(d, Mem.at(rl, rr, 1, 0));
+            } else {
+                a.lea32(d, Mem.at(rl, rr, 1, 0));
+            }
             finishDst(ins.result, d);
             return;
         }
         // Avoid clobbering rhs if rhs happens to live in d.
         if (rhs.location instanceof RegLoc(Reg rr) && rr == d) {
             if (commutative) {
-                Reg rl = regOf(lhs, RCX);
-                a.alu(alu, wide, d, rl);
+                if (lhs.location instanceof SpillLoc(int off)) {
+                    a.alu(alu, wide, d, Mem.at(RBP, off));
+                } else {
+                    Reg rl = regOf(lhs, RCX);
+                    a.alu(alu, wide, d, rl);
+                }
                 finishDst(ins.result, d);
                 return;
             }
@@ -470,8 +497,12 @@ final class SsaMethodCompiler {
             return;
         }
         loadTo(lhs, d);
-        Reg rr = regOf(rhs, RCX);
-        a.alu(alu, wide, d, rr);
+        if (rhs.location instanceof SpillLoc(int off)) {
+            a.alu(alu, wide, d, Mem.at(RBP, off));
+        } else {
+            Reg rr = regOf(rhs, RCX);
+            a.alu(alu, wide, d, rr);
+        }
         finishDst(ins.result, d);
     }
 
@@ -1131,8 +1162,9 @@ final class SsaMethodCompiler {
         switch (ins.op) {
             case IF_ZERO -> emitTestZero(ins.args[0], false);
             case IF_NULL -> emitTestZero(ins.args[0], true);
-            case IF_CMP -> emitCompare(ins.args[0], ins.args[1], ins.args[0].type == Type.REF);
-            case IF_LONG_CMP -> emitCompare(ins.args[0], ins.args[1], true);
+            case IF_CMP -> cond = emitCompare(ins.args[0], ins.args[1], ins.args[0].type == Type.REF, cond);
+            case IF_LONG_CMP -> cond = emitCompare(ins.args[0], ins.args[1], true, cond);
+            case IF_TEST -> emitTest(ins.args[0], ins.args[1], ins.args[0].type.wide);
             default -> throw new IllegalStateException();
         }
         if (ins.target == nextBlock) {
@@ -1154,12 +1186,38 @@ final class SsaMethodCompiler {
         }
     }
 
-    private void emitCompare(Value lhs, Value rhs, boolean wide) {
+    private void emitTest(Value lhs, Value rhs, boolean wide) {
+        if (isImm32(lhs, wide) && !isImm32(rhs, wide)) {
+            Value tmp = lhs;
+            lhs = rhs;
+            rhs = tmp;
+        }
+        if (isImm32(rhs, wide)) {
+            int imm = imm32(rhs, wide);
+            if (lhs.location instanceof SpillLoc(int off)) {
+                a.testImm(wide, Mem.at(RBP, off), imm);
+            } else {
+                a.testImm(wide, regOf(lhs, RAX), imm);
+            }
+            return;
+        }
+        Reg rl = regOf(lhs, RAX);
+        Reg rr = regOf(rhs, RCX);
+        a.test(wide, rl, rr);
+    }
+
+    private Cond emitCompare(Value lhs, Value rhs, boolean wide, Cond cond) {
+        if (isImm32(lhs, wide) && !isImm32(rhs, wide)) {
+            Value tmp = lhs;
+            lhs = rhs;
+            rhs = tmp;
+            cond = swap(cond);
+        }
         if (isImm32(rhs, wide)) {
             int imm = imm32(rhs, wide);
             if (lhs.location instanceof SpillLoc(int off)) {
                 a.aluImm(Alu.CMP, wide, Mem.at(RBP, off), imm);
-                return;
+                return cond;
             }
             Reg rl = regOf(lhs, RAX);
             if (imm == 0) {
@@ -1167,11 +1225,20 @@ final class SsaMethodCompiler {
             } else {
                 a.aluImm(Alu.CMP, wide, rl, imm);
             }
-            return;
+            return cond;
+        }
+        if (lhs.location instanceof RegLoc(Reg rl) && rhs.location instanceof SpillLoc(int off)) {
+            a.alu(Alu.CMP, wide, rl, Mem.at(RBP, off));
+            return cond;
+        }
+        if (lhs.location instanceof SpillLoc(int off) && rhs.location instanceof RegLoc(Reg rr)) {
+            a.alu(Alu.CMP, wide, Mem.at(RBP, off), rr);
+            return cond;
         }
         Reg rl = regOf(lhs, RAX);
         Reg rr = regOf(rhs, RCX);
         a.alu(Alu.CMP, wide, rl, rr);
+        return cond;
     }
 
     private void jumpBlock(Block target) {
@@ -1196,6 +1263,18 @@ final class SsaMethodCompiler {
             }
         }
         a.jcc(cond, lbl);
+    }
+
+    private static Cond swap(Cond c) {
+        return switch (c) {
+            case E -> Cond.E;
+            case NE -> Cond.NE;
+            case L -> Cond.G;
+            case GE -> Cond.LE;
+            case G -> Cond.L;
+            case LE -> Cond.GE;
+            default -> throw new IllegalArgumentException(c.name());
+        };
     }
 
     private static Cond invert(Cond c) {

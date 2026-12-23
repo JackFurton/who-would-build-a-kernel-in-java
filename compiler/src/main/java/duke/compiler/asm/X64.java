@@ -220,6 +220,11 @@ public final class X64 {
             movImm32(dst, (int) imm);
             return;
         }
+        if (imm == (int) imm) {
+            regOp(true, false, 0, dst.code(), 0xC7);
+            out.emit32((int) imm);
+            return;
+        }
         rex(true, 0, 0, dst.code(), false);
         out.emit8(0xB8 | dst.low3());
         out.emit64(imm);
@@ -259,6 +264,10 @@ public final class X64 {
         memOp(true, false, dst.code(), src, 0, 0x8D);
     }
 
+    public void lea32(Reg dst, Mem src) {
+        memOp(false, false, dst.code(), src, 0, 0x8D);
+    }
+
     public void movsx8(Reg dst, Reg src) {
         regOp(false, src.code() >= 4 && src.code() < 8, dst.code(), src.code(), 0x0F, 0xBE);
     }
@@ -285,6 +294,10 @@ public final class X64 {
 
     public void alu(Alu op, boolean wide, Mem dst, Reg src) {
         memOp(wide, false, src.code(), dst, 0, op.rmReg);
+    }
+
+    public void alu(Alu op, boolean wide, Reg dst, Mem src) {
+        memOp(wide, false, dst.code(), src, 0, op.rmReg + 2);
     }
 
     public void aluImm(Alu op, boolean wide, Reg dst, int imm) {
@@ -362,6 +375,16 @@ public final class X64 {
 
     public void test(boolean wide, Reg a, Reg b) {
         regOp(wide, false, b.code(), a.code(), 0x85);
+    }
+
+    public void testImm(boolean wide, Reg r, int imm) {
+        regOp(wide, false, 0, r.code(), 0xF7);
+        out.emit32(imm);
+    }
+
+    public void testImm(boolean wide, Mem m, int imm) {
+        memOp(wide, false, 0, m, 4, 0xF7);
+        out.emit32(imm);
     }
 
     public void setcc(Cond cond, Reg dst) {

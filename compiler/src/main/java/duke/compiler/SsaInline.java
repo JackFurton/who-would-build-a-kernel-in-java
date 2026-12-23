@@ -192,7 +192,7 @@ final class SsaInline {
                         nonConst++;
                     }
                     case GOTO -> { }
-                    case IF_ZERO, IF_CMP, IF_LONG_CMP, IF_NULL -> nonConst++;
+                    case IF_ZERO, IF_CMP, IF_LONG_CMP, IF_NULL, IF_TEST -> nonConst++;
                     case RETURN -> returns++;
                     default -> {
                         return false;
