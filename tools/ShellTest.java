@@ -204,6 +204,10 @@ public class ShellTest {
             failures += check("ls /proc", () -> type(serial, "ls /proc\n"), "meminfo");
             failures += check("cat /proc/meminfo", () -> type(serial, "cat /proc/meminfo\n"), "MemTotal:");
             failures += check("cat /proc/uptime", () -> type(serial, "cat /proc/uptime\n"), ".");
+            failures += check("ls /proc lists cpuinfo", () -> type(serial, "ls /proc\n"), "cpuinfo");
+            failures += check("ls /proc lists version", () -> type(serial, "ls /proc\n"), "version");
+            failures += check("cat /proc/cpuinfo", () -> type(serial, "cat /proc/cpuinfo\n"), "vendor_id");
+            failures += check("cat /proc/version", () -> type(serial, "cat /proc/version\n"), "Duke version 0.8");
             failures += check("a program reads /proc/meminfo", () -> type(serial, "run /bin/cat /proc/meminfo\n"),
                     "MemFree:");
             failures += check("help lists the ping count option", () -> type(serial, "help\n"),
