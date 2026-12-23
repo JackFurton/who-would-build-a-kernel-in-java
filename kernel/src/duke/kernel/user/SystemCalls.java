@@ -6,7 +6,6 @@ import duke.kernel.mm.AddressSpace;
 import duke.kernel.mm.KernelAddressSpace;
 import duke.kernel.mm.PageTable;
 import duke.kernel.mm.PhysicalMemory;
-import duke.kernel.net.Dns;
 import duke.kernel.net.Network;
 import duke.kernel.time.HpetClock;
 import duke.kernel.x86.Frame;
@@ -83,6 +82,7 @@ public final class SystemCalls {
     public static final int EXIT_GROUP = 231;
     public static final int OPENAT = 257;
     public static final int PIPE2 = 293;
+    public static final int GETRANDOM = 318;
 
     public static final int ESRCH = 3;
     public static final int EINTR = 4;
@@ -319,6 +319,8 @@ public final class SystemCalls {
             result = clockGettime(a0, a1);
         } else if (number == NANOSLEEP) {
             result = nanosleep(a0, a1);
+        } else if (number == GETRANDOM) {
+            result = getrandom(a0, a1, a2);
         } else {
             result = -ENOSYS;
         }
@@ -766,12 +768,17 @@ public final class SystemCalls {
                 }
                 file = OpenFile.directory(withoutSlash(path), fs.listing(path), fs.inode(entry));
             } else if ((flags & O_DIRECTORY) != 0) {
-                return entry == null && (flags & O_CREAT) == 0 && virtualFile(path) == null ? -ENOENT : -ENOTDIR;
+                return entry == null && (flags & O_CREAT) == 0
+                        ? openVirtual(path, flags, access, writing)
+                        : -ENOTDIR;
             } else if (entry == null && (flags & O_CREAT) == 0) {
                 return openVirtual(path, flags, access, writing);
             } else if (entry != null && path.endsWith("/")) {
                 return -ENOTDIR;
             } else {
+                if (entry == null && VirtualFiles.exists(path)) {
+                    return openVirtual(path, flags, access, writing);
+                }
                 byte[] contents;
                 if (entry == null || writing && (flags & O_TRUNC) != 0) {
                     if (path.endsWith("/")) {
@@ -798,32 +805,44 @@ public final class SystemCalls {
         return files().add(file, (flags & O_CLOEXEC) != 0, access);
     }
 
-    private static final long VIRTUAL_RESOLV_INODE = 0x7FFF_0001L;
-
-    /** Virtual read-only files synthesized by the kernel when no real file exists at {@code path}. */
-    private static byte[] virtualFile(String path) {
-        if ("/etc/resolv.conf".equals(path)) {
-            return Dns.resolvConf();
+    private static long openVirtual(String path, long flags, int access, boolean writing) {
+        int[] error = new int[1];
+        OpenFile file = VirtualFiles.open(path, flags, writing, error);
+        if (file == null) {
+            return error[0];
         }
-        return null;
+        return files().add(file, (flags & O_CLOEXEC) != 0, access);
     }
 
-    private static long openVirtual(String path, long flags, int access, boolean writing) {
-        if (path.endsWith("/")) {
-            byte[] virtual = virtualFile(withoutSlash(path));
-            return virtual != null ? -ENOTDIR : -ENOENT;
+    private static final int GRND_NONBLOCK = 0x0001;
+    private static final int GRND_RANDOM = 0x0002;
+    private static final int GRND_INSECURE = 0x0004;
+
+    /** getrandom(2): fills user memory from the kernel's xorshift64* pool. */
+    private static long getrandom(long buffer, long count, long flags) {
+        if ((flags & ~(long) (GRND_NONBLOCK | GRND_RANDOM | GRND_INSECURE)) != 0) {
+            return -EINVAL;
         }
-        byte[] virtual = virtualFile(path);
-        if (virtual == null) {
-            return -ENOENT;
+        if (count < 0) {
+            return -EINVAL;
         }
-        if ((flags & O_DIRECTORY) != 0) {
-            return -ENOTDIR;
+        if (count == 0) {
+            return 0;
         }
-        if (writing) {
-            return -EROFS;
+        if (!userWritable(buffer, count)) {
+            return -EFAULT;
         }
-        return files().add(OpenFile.file(virtual, VIRTUAL_RESOLV_INODE), (flags & O_CLOEXEC) != 0, access);
+        byte[] chunk = new byte[(int) Math.min(count, 4096)];
+        long done = 0;
+        while (done < count) {
+            int n = (int) Math.min(chunk.length, count - done);
+            VirtualFiles.fillRandom(chunk, 0, n);
+            if (!putBytes(buffer + done, chunk, 0, n)) {
+                return done > 0 ? done : -EFAULT;
+            }
+            done += n;
+        }
+        return done;
     }
 
     /** The entry at {@code path}, or null if there's nothing there. A path through a file throws. */
@@ -1031,14 +1050,7 @@ public final class SystemCalls {
     }
 
     private static long statVirtual(String path, long buffer) {
-        if (path.endsWith("/")) {
-            return virtualFile(withoutSlash(path)) != null ? -ENOTDIR : -ENOENT;
-        }
-        byte[] virtual = virtualFile(path);
-        if (virtual == null) {
-            return -ENOENT;
-        }
-        return putStat(buffer, OpenFile.MODE_REGULAR, virtual.length, VIRTUAL_RESOLV_INODE);
+        return VirtualFiles.stat(path, buffer);
     }
 
     /**
@@ -1091,17 +1103,7 @@ public final class SystemCalls {
     }
 
     private static long accessVirtual(String path, long mode) {
-        if (path.endsWith("/")) {
-            return virtualFile(withoutSlash(path)) != null ? -ENOTDIR : -ENOENT;
-        }
-        byte[] virtual = virtualFile(path);
-        if (virtual == null) {
-            return -ENOENT;
-        }
-        if ((mode & 2) != 0) {
-            return -EROFS;
-        }
-        return 0;
+        return VirtualFiles.access(path, mode);
     }
 
     /** Why {@code path} didn't resolve: ENOTDIR if a file stands where a directory should, else ENOENT. */
@@ -1119,7 +1121,7 @@ public final class SystemCalls {
     }
 
     /** A struct stat, to user memory already checked writable. Times are all 0: FAT's aren't read yet. */
-    private static long putStat(long buffer, int mode, long size, long inode) {
+    static long putStat(long buffer, int mode, long size, long inode) {
         long[] stat = new long[STAT_BYTES / 8];
         stat[1] = inode;                            // st_ino
         stat[2] = 1;                                // st_nlink
@@ -1298,6 +1300,10 @@ public final class SystemCalls {
         path = resolve(AT_FDCWD, path);
         Fat fs = Fat.mounted();
         if (fs == null) {
+            if (VirtualFiles.isDirectory(withoutSlash(path))) {
+                self.workingDirectory = withoutSlash(path);
+                return 0;
+            }
             return -ENOENT;
         }
         try {
@@ -1305,6 +1311,10 @@ public final class SystemCalls {
                 return -ENOTDIR;
             }
         } catch (IllegalArgumentException e) {
+            if (VirtualFiles.isDirectory(withoutSlash(path))) {
+                self.workingDirectory = withoutSlash(path);
+                return 0;
+            }
             return -ENOENT;
         } catch (IllegalStateException e) {
             return -EIO;
@@ -1319,10 +1329,11 @@ public final class SystemCalls {
             return -ENOSYS;
         }
         OpenFile file = files().get(fd);
-        if (!(file instanceof DiskFile d) || d.path == null) {
+        String dir = file == null ? null : file.directoryPath();
+        if (dir == null) {
             return file == null ? -EBADF : -ENOTDIR;
         }
-        self.workingDirectory = d.path;
+        self.workingDirectory = dir;
         return 0;
     }
 
@@ -1337,10 +1348,13 @@ public final class SystemCalls {
         } else if (directory == AT_FDCWD) {
             Process self = Process.current();
             base = self == null ? "/" : self.workingDirectory;
-        } else if (files().get(directory) instanceof DiskFile d && d.path != null) {
-            base = d.path;
         } else {
-            return null;
+            OpenFile f = files().get(directory);
+            String dir = f == null ? null : f.directoryPath();
+            if (dir == null) {
+                return null;
+            }
+            base = dir;
         }
         return normalize(base + "/" + path);
     }

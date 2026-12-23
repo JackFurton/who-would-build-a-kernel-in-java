@@ -147,6 +147,11 @@ final class DiskFile extends OpenFile {
     }
 
     @Override
+    String directoryPath() {
+        return path;
+    }
+
+    @Override
     int mode() {
         return listing != null ? MODE_DIRECTORY : MODE_REGULAR;
     }

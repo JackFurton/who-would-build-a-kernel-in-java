@@ -77,6 +77,11 @@ abstract class OpenFile {
         return -SystemCalls.ENOTDIR;
     }
 
+    /** Canonical directory path if this descriptor refers to a directory, else null. */
+    String directoryPath() {
+        return null;
+    }
+
     /** Subset of {@code events} (plus POLLHUP/POLLERR) currently ready for poll(2). */
     int pollEvents(int events) {
         return events & (POLLIN | POLLOUT);

@@ -15,6 +15,7 @@ import duke.kernel.time.Timer;
 import duke.kernel.user.Elf;
 import duke.kernel.user.Process;
 import duke.kernel.user.UserMode;
+import duke.kernel.user.VirtualFiles;
 import duke.rt.Heap;
 import duke.rt.Magic;
 import java.util.ArrayList;
@@ -333,19 +334,34 @@ public final class Shell {
 
     private static void ls(String path) {
         Fat fs = Fat.mounted();
-        if (fs == null) {
-            Console.println("ls: no filesystem mounted");
+        if (fs != null) {
+            try {
+                for (Fat.Entry e : fs.list(path)) {
+                    if (!e.name.equals(".") && !e.name.equals("..")) {
+                        Console.println(e.directory ? e.name + "/" : e.name + "  " + e.size);
+                    }
+                }
+                return;
+            } catch (IllegalArgumentException e) {
+                String[] virtual = VirtualFiles.list(path);
+                if (virtual != null) {
+                    for (String name : virtual) {
+                        Console.println(name);
+                    }
+                    return;
+                }
+                Console.println("ls: " + e.getMessage());
+                return;
+            }
+        }
+        String[] virtual = VirtualFiles.list(path);
+        if (virtual != null) {
+            for (String name : virtual) {
+                Console.println(name);
+            }
             return;
         }
-        try {
-            for (Fat.Entry e : fs.list(path)) {
-                if (!e.name.equals(".") && !e.name.equals("..")) {
-                    Console.println(e.directory ? e.name + "/" : e.name + "  " + e.size);
-                }
-            }
-        } catch (IllegalArgumentException e) {
-            Console.println("ls: " + e.getMessage());
-        }
+        Console.println("ls: no filesystem mounted");
     }
 
     /** The argv of each program in {@code run a | b}, or null if one of them is missing. */
@@ -441,18 +457,14 @@ public final class Shell {
             try {
                 contents = fs.read(path);
             } catch (IllegalArgumentException e) {
-                if (path.equals("/etc/resolv.conf")) {
-                    contents = Dns.resolvConf();
-                }
+                contents = VirtualFiles.read(path);
                 if (contents == null) {
                     Console.println("cat: " + e.getMessage());
                     return;
                 }
             }
         } else {
-            if (path.equals("/etc/resolv.conf")) {
-                contents = Dns.resolvConf();
-            }
+            contents = VirtualFiles.read(path);
             if (contents == null) {
                 Console.println("cat: no filesystem mounted");
                 return;

@@ -200,6 +200,12 @@ public class ShellTest {
                     "nameserver 10.0.3.3");
             failures += check("a program reads /etc/resolv.conf", () -> type(serial, "run /bin/cat /etc/resolv.conf\n"),
                     "nameserver 10.0.3.3");
+            failures += check("ls /dev", () -> type(serial, "ls /dev\n"), "urandom");
+            failures += check("ls /proc", () -> type(serial, "ls /proc\n"), "meminfo");
+            failures += check("cat /proc/meminfo", () -> type(serial, "cat /proc/meminfo\n"), "MemTotal:");
+            failures += check("cat /proc/uptime", () -> type(serial, "cat /proc/uptime\n"), ".");
+            failures += check("a program reads /proc/meminfo", () -> type(serial, "run /bin/cat /proc/meminfo\n"),
+                    "MemFree:");
             failures += check("help lists the ping count option", () -> type(serial, "help\n"),
                     "ping [-c <count>] <address>");
             failures += check("tcp to a server on the host",

@@ -17,6 +17,7 @@ public final class PhysicalMemory {
     /** Guards the bitmap: the heap grows under its own lock and thread stacks under the scheduler's. */
     private static final int[] LOCK = new int[1];
     private static FrameBitmap frames;
+    private static long totalFrames;
     /** Per frame, how many page tables map it besides the first. Made by the first fork. */
     private static int[] sharers;
     private static long hhdm;
@@ -58,6 +59,7 @@ public final class PhysicalMemory {
                 long end = (Limine.memoryMapBase(i) + Limine.memoryMapLength(i)) / PAGE_SIZE;
                 if (end > first) {
                     frames.release(first, end - first);
+                    totalFrames += end - first;
                 }
             }
         }
@@ -156,5 +158,9 @@ public final class PhysicalMemory {
 
     public static long freeFrames() {
         return frames.freePages();
+    }
+
+    public static long totalFrames() {
+        return totalFrames;
     }
 }
