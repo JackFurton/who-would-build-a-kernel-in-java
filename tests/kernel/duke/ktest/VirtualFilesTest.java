@@ -188,4 +188,55 @@ final class VirtualFilesTest {
         assertEquals(5L, peekLong(page, 8 * openProc), "open /proc");
         assertTrue(peekLong(page, 8 * dentsProc) > 0, "getdents64 /proc");
     }
+
+    static void testProcCpuinfoAndVersion() throws InterruptedException {
+        Program p = new Program();
+        Code c = new Code();
+        int[] str = {STRINGS};
+        int r = 0;
+
+        long procDir = putString(p, str, "/proc");
+        long procCpuinfo = putString(p, str, "/proc/cpuinfo");
+        long procVersion = putString(p, str, "/proc/version");
+
+        int openCpu = r++;
+        c.call(SystemCalls.OPEN, procCpuinfo, SystemCalls.O_RDONLY, 0, p.data + 8L * openCpu);
+        int readCpu = r++;
+        c.call(SystemCalls.READ, 3, p.data + BUF1, 128, p.data + 8L * readCpu);
+        int writeCpu = r++;
+        c.call(SystemCalls.OPEN, procCpuinfo, SystemCalls.O_WRONLY, 0, p.data + 8L * writeCpu);
+
+        int openVer = r++;
+        c.call(SystemCalls.OPEN, procVersion, SystemCalls.O_RDONLY, 0, p.data + 8L * openVer);
+        int readVer = r++;
+        c.call(SystemCalls.READ, 4, p.data + BUF2, 128, p.data + 8L * readVer);
+
+        int openProc = r++;
+        c.call(SystemCalls.OPEN, procDir, SystemCalls.O_RDONLY, 0, p.data + 8L * openProc);
+        int dentsProc = r++;
+        c.call(SystemCalls.GETDENTS64, 5, p.data + DENTS, 512, p.data + 8L * dentsProc);
+
+        long[] status = new long[1];
+        byte[] page = p.startAndCollect(c.park(p.data), null, status);
+        assertEquals(0L, status[0], "exit status");
+
+        assertEquals(3L, peekLong(page, 8 * openCpu), "open /proc/cpuinfo");
+        int cpuLen = (int) peekLong(page, 8 * readCpu);
+        assertTrue(cpuLen > 0, "cpuinfo non-empty");
+        String cpuinfo = peekAscii(page, BUF1, cpuLen);
+        assertTrue(cpuinfo.startsWith("processor\t: 0\n"), "cpuinfo starts with processor 0: " + cpuinfo);
+        assertTrue(cpuinfo.contains("apicid"), "cpuinfo has apicid: " + cpuinfo);
+        assertEquals(-SystemCalls.EROFS, peekLong(page, 8 * writeCpu), "open /proc/cpuinfo O_WRONLY -> EROFS");
+
+        assertEquals(4L, peekLong(page, 8 * openVer), "open /proc/version");
+        int verLen = (int) peekLong(page, 8 * readVer);
+        String version = peekAscii(page, BUF2, verLen);
+        assertEquals("Duke version 0.8 (dukec)\n", version, "/proc/version");
+
+        assertEquals(5L, peekLong(page, 8 * openProc), "open /proc");
+        int dentsLen = (int) peekLong(page, 8 * dentsProc);
+        assertTrue(dentsLen > 0, "getdents64 /proc");
+        String names = peekAscii(page, DENTS, dentsLen);
+        assertTrue(names.contains("cpuinfo") && names.contains("version"), "/proc lists cpuinfo and version");
+    }
 }

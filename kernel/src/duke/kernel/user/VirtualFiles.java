@@ -1,5 +1,6 @@
 package duke.kernel.user;
 
+import duke.kernel.acpi.Madt;
 import duke.kernel.mm.PhysicalMemory;
 import duke.kernel.net.Dns;
 import duke.kernel.time.HpetClock;
@@ -29,6 +30,8 @@ public final class VirtualFiles {
     private static final long INO_PROC = 0x7FFF_0010L;
     private static final long INO_PROC_UPTIME = 0x7FFF_0011L;
     private static final long INO_PROC_MEMINFO = 0x7FFF_0012L;
+    private static final long INO_PROC_CPUINFO = 0x7FFF_0013L;
+    private static final long INO_PROC_VERSION = 0x7FFF_0014L;
     private static final long INO_ETC_RESOLV = 0x7FFF_0020L;
 
     private static final Object RNG_LOCK = new Object();
@@ -50,11 +53,13 @@ public final class VirtualFiles {
             new DirEntry(".", INO_PROC, DT_DIR),
             new DirEntry("..", 1, DT_DIR),
             new DirEntry("uptime", INO_PROC_UPTIME, DT_REG),
-            new DirEntry("meminfo", INO_PROC_MEMINFO, DT_REG)
+            new DirEntry("meminfo", INO_PROC_MEMINFO, DT_REG),
+            new DirEntry("cpuinfo", INO_PROC_CPUINFO, DT_REG),
+            new DirEntry("version", INO_PROC_VERSION, DT_REG)
     };
 
     private static final String[] DEV_NAMES = {"null", "zero", "random", "urandom", "tty"};
-    private static final String[] PROC_NAMES = {"uptime", "meminfo"};
+    private static final String[] PROC_NAMES = {"uptime", "meminfo", "cpuinfo", "version"};
 
     private VirtualFiles() {
     }
@@ -248,6 +253,8 @@ public final class VirtualFiles {
         return switch (path) {
             case "/proc/uptime" -> uptimeBytes();
             case "/proc/meminfo" -> meminfoBytes();
+            case "/proc/cpuinfo" -> cpuinfoBytes();
+            case "/proc/version" -> versionBytes();
             case "/etc/resolv.conf" -> Dns.resolvConf();
             default -> null;
         };
@@ -268,6 +275,8 @@ public final class VirtualFiles {
         return switch (path) {
             case "/proc/uptime" -> INO_PROC_UPTIME;
             case "/proc/meminfo" -> INO_PROC_MEMINFO;
+            case "/proc/cpuinfo" -> INO_PROC_CPUINFO;
+            case "/proc/version" -> INO_PROC_VERSION;
             case "/etc/resolv.conf" -> INO_ETC_RESOLV;
             default -> 0;
         };
@@ -295,6 +304,41 @@ public final class VirtualFiles {
         sb.append("Buffers:        0 kB\n");
         sb.append("Cached:         0 kB\n");
         return ascii(sb.toString());
+    }
+
+    // One block per enabled CPU, numbered as Linux does, with the APIC id from the MADT.
+    private static byte[] cpuinfoBytes() {
+        String vendor = cpuVendor();
+        StringBuilder sb = new StringBuilder();
+        int processor = 0;
+        for (Madt.LocalApic cpu : Madt.cpus()) {
+            if (!cpu.enabled) {
+                continue;
+            }
+            sb.append("processor\t: ").append(processor++).append('\n');
+            sb.append("vendor_id\t: ").append(vendor).append('\n');
+            sb.append("apicid\t\t: ").append(cpu.apicId).append('\n');
+            sb.append('\n');
+        }
+        return ascii(sb.toString());
+    }
+
+    // CPUID leaf 0: the vendor string is in EBX, EDX, ECX, in that order.
+    private static String cpuVendor() {
+        int[] regs = new int[4];
+        Magic.cpuid(0, 0, Magic.addressOf(regs) + 16);
+        StringBuilder sb = new StringBuilder(12);
+        for (int reg : new int[] {regs[1], regs[3], regs[2]}) {
+            for (int shift = 0; shift < 32; shift += 8) {
+                sb.append((char) (reg >>> shift & 0xFF));
+            }
+        }
+        return sb.toString();
+    }
+
+    // The same identity uname(2) reports: sysname Duke, release 0.8.
+    private static byte[] versionBytes() {
+        return ascii("Duke version 0.8 (dukec)\n");
     }
 
     private static byte[] ascii(String s) {
