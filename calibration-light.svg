@@ -16,10 +16,10 @@
 <text x="60.0" y="111.0" fill="#0b0b0b" font-size="14" font-weight="700" text-anchor="start">Firebathero</text>
 <text x="60.0" y="127.0" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Senior Staff Engineer, Performance</text>
 <text x="60.0" y="142.0" fill="#898781" font-size="10" font-weight="400" text-anchor="start">7 merged · L8 promo in ~52 days</text>
-<rect x="300.0" y="104.0" width="325.1" height="20.0" rx="5" fill="#eb6834" fill-opacity="0.22"/>
+<rect x="300.0" y="104.0" width="325.0" height="20.0" rx="5" fill="#eb6834" fill-opacity="0.22"/>
 <rect x="300.0" y="104.0" width="237.8" height="20.0" rx="5" fill="#eb6834" fill-opacity="0.55"/>
 <rect x="300.0" y="104.0" width="237.8" height="20.0" rx="5" fill="#eb6834"/>
-<text x="631.1" y="119.0" fill="#0b0b0b" font-size="11" font-weight="700" text-anchor="start">491</text>
+<text x="631.0" y="119.0" fill="#0b0b0b" font-size="11" font-weight="700" text-anchor="start">491</text>
 <rect x="16.0" y="164.0" width="34.0" height="26.0" rx="5" fill="#eb6834"/>
 <text x="33.0" y="182.0" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">L7</text>
 <text x="60.0" y="175.0" fill="#0b0b0b" font-size="14" font-weight="700" text-anchor="start">dkempner</text>
@@ -34,10 +34,10 @@
 <text x="60.0" y="239.0" fill="#0b0b0b" font-size="14" font-weight="700" text-anchor="start">PUSHPAK-JAISWAL</text>
 <text x="60.0" y="255.0" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Staff Engineer, Standard Library</text>
 <text x="60.0" y="270.0" fill="#898781" font-size="10" font-weight="400" text-anchor="start">13 merged · L7 promo in ~31 days</text>
-<rect x="300.0" y="232.0" width="168.0" height="20.0" rx="5" fill="#7c5cd6" fill-opacity="0.22"/>
+<rect x="300.0" y="232.0" width="167.9" height="20.0" rx="5" fill="#7c5cd6" fill-opacity="0.22"/>
 <rect x="300.0" y="232.0" width="101.4" height="20.0" rx="5" fill="#7c5cd6" fill-opacity="0.55"/>
 <rect x="300.0" y="232.0" width="101.4" height="20.0" rx="5" fill="#7c5cd6"/>
-<text x="474.0" y="247.0" fill="#0b0b0b" font-size="11" font-weight="700" text-anchor="start">210</text>
+<text x="473.9" y="247.0" fill="#0b0b0b" font-size="11" font-weight="700" text-anchor="start">210</text>
 <rect x="16.0" y="292.0" width="34.0" height="26.0" rx="5" fill="#2a78d6"/>
 <text x="33.0" y="310.0" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">L5</text>
 <text x="60.0" y="303.0" fill="#0b0b0b" font-size="14" font-weight="700" text-anchor="start">Aaqibhafeez Khan</text>
@@ -141,7 +141,7 @@
 <text x="33.0" y="1014.0" fill="#ffffff" font-size="13" font-weight="700" text-anchor="middle">L3</text>
 <text x="60.0" y="1007.0" fill="#0b0b0b" font-size="14" font-weight="700" text-anchor="start">Aseel012</text>
 <text x="60.0" y="1023.0" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Software Engineer, Standard Library</text>
-<text x="60.0" y="1038.0" fill="#898781" font-size="10" font-weight="400" text-anchor="start">1 merged · L4 promo in ~31 days</text>
+<text x="60.0" y="1038.0" fill="#898781" font-size="10" font-weight="400" text-anchor="start">1 merged · L4 promo in ~32 days</text>
 <rect x="300.0" y="1000.0" width="12.0" height="20.0" rx="5" fill="#898781" fill-opacity="0.22"/>
 <rect x="300.0" y="1000.0" width="8.5" height="20.0" rx="5" fill="#898781" fill-opacity="0.55"/>
 <rect x="300.0" y="1000.0" width="8.5" height="20.0" rx="5" fill="#898781"/>
