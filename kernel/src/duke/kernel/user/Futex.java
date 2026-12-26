@@ -56,7 +56,7 @@ final class Futex {
             WAITERS.add(self);
             try {
                 while (!self.woken) {
-                    if (Process.killedHere()) {
+                    if (Process.interruptedHere()) {
                         return -SystemCalls.EINTR;
                     }
                     long left = deadline - HpetClock.nanos();

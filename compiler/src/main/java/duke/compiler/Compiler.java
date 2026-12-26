@@ -1122,11 +1122,11 @@ public final class Compiler {
 
     /**
      * Where the syscall instruction lands (IA32_LSTAR), still on the user's stack and GS with
-     * interrupts masked. Swaps in the kernel's GS, moves to the kernel stack top Magic.enterUser recorded, saves the user's rsp and every
-     * general-purpose register in the interrupt frame's order, then the FPU, and calls
-     * duke.kernel.user.SystemCalls.dispatch with the frame address. rcx holds the user's rip and r11
-     * its rflags, which sysretq restores. sysretq trusts rcx: it's the address after a syscall
-     * instruction, which is canonical as long as nothing maps the lower half's last page.
+     * interrupts masked. Swaps in the kernel's GS, moves to the kernel stack top Magic.enterUser
+     * recorded, builds the same 176-byte interrupt frame (ss, rsp, rflags, cs, rip, error, vector,
+     * and every general-purpose register) plus the FPU state, calls SystemCalls.dispatch, and
+     * returns via iretq so signal handlers and rt_sigreturn can restore arbitrary rip, rflags,
+     * rcx and r11.
      */
     private void emitSyscallEntry() {
         Section text = image.text;
@@ -1136,11 +1136,17 @@ public final class Compiler {
         a.swapgs();
         a.store(8, CPU_USER_STACK, Reg.RSP);
         a.load(8, false, Reg.RSP, CPU_KERNEL_STACK);
+        a.pushImm(USER_DATA);
         a.push(CPU_USER_STACK);
+        a.push(Reg.R11);
+        a.pushImm(USER_CODE);
+        a.push(Reg.RCX);
+        a.pushImm(0);
+        a.pushImm(0);
         for (Reg r : SAVED_REGISTERS) {
             a.push(r);
         }
-        a.lea(Reg.RBP, Mem.at(Reg.RSP, 8 * SAVED_REGISTERS.length + 8));
+        a.lea(Reg.RBP, Mem.at(Reg.RSP, 8 * SAVED_REGISTERS.length + 56));
         a.mov(Reg.RAX, Reg.RSP);
         saveFpu(a);
         a.push(Reg.RAX);
@@ -1151,9 +1157,9 @@ public final class Compiler {
         for (int i = SAVED_REGISTERS.length - 1; i >= 0; i--) {
             a.pop(SAVED_REGISTERS[i]);
         }
-        a.pop(Reg.RSP);
+        a.aluImm(X64.Alu.ADD, true, Reg.RSP, 16);
         a.swapgs();
-        a.sysretq();
+        a.iretq();
         image.define(SYSCALL_ENTRY, text, start, text.size() - start, Image.SymbolType.FUNC);
     }
 

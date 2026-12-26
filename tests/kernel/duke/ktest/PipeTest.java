@@ -4,6 +4,7 @@ import static duke.ktest.Assert.assertEquals;
 import static duke.ktest.Assert.assertTrue;
 
 import duke.kernel.user.Process;
+import duke.kernel.user.Signals;
 import duke.kernel.user.SystemCalls;
 import duke.ktest.UserModeTest.Code;
 import duke.ktest.UserModeTest.Program;
@@ -56,7 +57,11 @@ final class PipeTest {
         long d = p.data;
         long r = d + RESULTS;
         message(p, "hello");
-        Code c = new Code().call(SystemCalls.PIPE, d + FDS, 0, 0, r);
+        // Ignore SIGPIPE so the broken-pipe write below returns -EPIPE instead of terminating the test.
+        Magic.pokeLong(p.kernelView(320), Signals.SIG_IGN);
+        Code c = new Code()
+                .call6(SystemCalls.RT_SIGACTION, Signals.SIGPIPE, d + 320, 0, 8, 0, 0, d + 352)
+                .call(SystemCalls.PIPE, d + FDS, 0, 0, r);
         fdCall(c, SystemCalls.WRITE, d + FDS + 4, d + MESSAGE, 5, r + 8);
         fdCall(c, SystemCalls.READ, d + FDS, d + BUFFER, 64, r + 16);
         fdCall(c, SystemCalls.CLOSE, d + FDS + 4, 0, 0, r + 24);

@@ -6,7 +6,7 @@ import duke.rt.Tib;
 /**
  * A buffer with a read end and a write end, each an open file. A read waits for bytes while a
  * write end is open somewhere and returns 0 once none is. A write waits for room while a read end
- * is open and fails with EPIPE once none is (there are no signals for SIGPIPE yet).
+ * is open and sends SIGPIPE / fails with EPIPE once none is.
  *
  * <p>Whoever makes one holds a reference to each end, so neither looks closed before the ends are
  * handed out; it drops them with {@link OpenFile#release} once descriptors hold them instead.
@@ -134,7 +134,11 @@ final class Pipe {
             synchronized (this) {
                 for (int at = 0; at < n; ) {
                     if (readers == 0) {
-                        return done + at > 0 ? done + at : -SystemCalls.EPIPE;
+                        if (done + at > 0) {
+                            return done + at;
+                        }
+                        Signals.sendSelf(Signals.SIGPIPE, Signals.SI_KERNEL);
+                        return -SystemCalls.EPIPE;
                     }
                     int room = CAPACITY - size;
                     if (room == 0 || count <= ATOMIC_WRITE && room < n) {
@@ -159,7 +163,7 @@ final class Pipe {
 
     /** Waits on the lock for a change, or a while; false if the calling process is to stop instead. */
     private boolean await() {
-        if (Process.killedHere()) {
+        if (Process.interruptedHere()) {
             return false;
         }
         try {

@@ -52,8 +52,6 @@ public final class UserMode {
     private static final long FAULT_PRESENT = 1;
     private static final long FAULT_WRITE = 2;
     private static final long CR0_WRITE_PROTECT = 1 << 16;
-    /** Saved registers, vector, error code, then the CPU's rip, cs, rflags, rsp and ss (Frame). */
-    private static final int INTERRUPT_FRAME_BYTES = 176;
     private static final long FAULTED = Long.MIN_VALUE;
     /** What run returns after execve: an exit status is always an int, so this can't be one. */
     public static final long EXECED = Long.MIN_VALUE + 1;
@@ -178,7 +176,7 @@ public final class UserMode {
         FAULT_RIP[cpu] = Frame.rip(frame);
         FAULT_ERROR[cpu] = Frame.errorCode(frame);
         FAULT_ADDRESS[cpu] = vector == PAGE_FAULT ? Magic.readCr2() : 0;
-        Magic.leaveUser(frame + INTERRUPT_FRAME_BYTES, FAULTED);
+        Magic.leaveUser(frame + Frame.BYTES, FAULTED);
     }
 
     /**
@@ -188,11 +186,12 @@ public final class UserMode {
      * another CPU.
      */
     public static void interrupted(long frame) {
+        Signals.deliverPending(frame, false, 0);
         Magic.disableInterrupts();
         // A process spinning in ring 3 makes no system calls, so the timer's interrupt is where it dies.
         if (Process.killedHere()) {
-            Magic.leaveUser(frame + INTERRUPT_FRAME_BYTES, KILLED);
+            Magic.leaveUser(frame + Frame.BYTES, KILLED);
         }
-        Magic.setKernelStack(frame + INTERRUPT_FRAME_BYTES);
+        Magic.setKernelStack(frame + Frame.BYTES);
     }
 }

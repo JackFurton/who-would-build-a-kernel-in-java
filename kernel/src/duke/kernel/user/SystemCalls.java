@@ -42,6 +42,9 @@ public final class SystemCalls {
     public static final int PIPE = 22;
     public static final int MUNMAP = 11;
     public static final int BRK = 12;
+    public static final int RT_SIGACTION = 13;
+    public static final int RT_SIGPROCMASK = 14;
+    public static final int RT_SIGRETURN = 15;
     public static final int DUP = 32;
     public static final int DUP2 = 33;
     public static final int DUP3 = 292;
@@ -57,6 +60,7 @@ public final class SystemCalls {
     public static final int FORK = 57;
     public static final int EXECVE = 59;
     public static final int WAIT4 = 61;
+    public static final int KILL = 62;
     public static final int UNAME = 63;
     public static final int GETCWD = 79;
     public static final int ACCESS = 21;
@@ -75,11 +79,14 @@ public final class SystemCalls {
     public static final int AT_REMOVEDIR = 0x200;
     public static final int FCHDIR = 81;
     public static final int GETPPID = 110;
+    public static final int RT_SIGPENDING = 127;
     public static final int ARCH_PRCTL = 158;
     public static final int GETTID = 186;
+    public static final int TKILL = 200;
     public static final int FUTEX = 202;
     public static final int EXIT = 60;
     public static final int EXIT_GROUP = 231;
+    public static final int TGKILL = 234;
     public static final int OPENAT = 257;
     public static final int PIPE2 = 293;
     public static final int GETRANDOM = 318;
@@ -148,8 +155,6 @@ public final class SystemCalls {
     /** More argv or envp entries than this get E2BIG; they'd never fit the stack's top page anyway. */
     private static final int MAX_ARGS = 1024;
     private static final int IOV_MAX = 1024;
-    /** Where the syscall stub saved the user's rsp, after the registers. */
-    private static final int USER_RSP = 120;
     public static final int ARCH_SET_GS = 0x1001;
     public static final int ARCH_SET_FS = 0x1002;
     public static final int ARCH_GET_FS = 0x1003;
@@ -172,9 +177,6 @@ public final class SystemCalls {
     public static final int FUTEX_PRIVATE_FLAG = 128;
     /** sizeof(struct rusage), which wait4 zeroes: nothing's accounted yet. */
     private static final int RUSAGE_BYTES = 144;
-
-    /** The saved registers, then the user's rsp, then the frame record enterUser left (Compiler.emitSyscallEntry). */
-    private static final int FRAME_BYTES = 128;
 
     public static final int NANOSLEEP = 35;
     public static final int CLOCK_GETTIME = 228;
@@ -293,7 +295,7 @@ public final class SystemCalls {
             if (result == 0) {
                 // The new image is in place; leave the old one's system call the way exit does.
                 Magic.disableInterrupts();
-                Magic.leaveUser(frame + FRAME_BYTES, UserMode.EXECED);
+                Magic.leaveUser(frame + Frame.BYTES, UserMode.EXECED);
                 return;
             }
         } else if (number == EXIT || number == EXIT_GROUP) {
@@ -308,8 +310,23 @@ public final class SystemCalls {
                 Futex.wake(Scheduler.addressSpace(), clearTid, 1);
             }
             Magic.disableInterrupts();
-            Magic.leaveUser(frame + FRAME_BYTES, (int) a0);
+            Magic.leaveUser(frame + Frame.BYTES, (int) a0);
             return;
+        } else if (number == RT_SIGACTION) {
+            result = Signals.rtSigaction((int) a0, a1, a2, Frame.register(frame, Frame.R10));
+        } else if (number == RT_SIGPROCMASK) {
+            result = Signals.rtSigprocmask((int) a0, a1, a2, Frame.register(frame, Frame.R10));
+        } else if (number == RT_SIGRETURN) {
+            Signals.sigreturn(frame);
+            result = 0;
+        } else if (number == RT_SIGPENDING) {
+            result = Signals.rtSigpending(a0, a1);
+        } else if (number == KILL) {
+            result = Signals.kill((int) a0, (int) a1);
+        } else if (number == TKILL) {
+            result = Signals.tkill((int) a0, (int) a1);
+        } else if (number == TGKILL) {
+            result = Signals.tgkill((int) a0, (int) a1, (int) a2);
         } else if (number == POLL) {
             result = poll(a0, a1, (int) a2);
         } else if (number >= SocketCalls.SOCKET && number <= SocketCalls.SETSOCKOPT || number == SocketCalls.ACCEPT4) {
@@ -324,12 +341,15 @@ public final class SystemCalls {
         } else {
             result = -ENOSYS;
         }
-        Frame.setRegister(frame, Frame.RAX, result);
+        if (number != RT_SIGRETURN) {
+            Frame.setRegister(frame, Frame.RAX, result);
+        }
+        Signals.deliverPending(frame, number != RT_SIGRETURN, number);
         Magic.disableInterrupts();
         if (Process.killedHere()) {
-            Magic.leaveUser(frame + FRAME_BYTES, UserMode.KILLED);
+            Magic.leaveUser(frame + Frame.BYTES, UserMode.KILLED);
         }
-        Magic.setKernelStack(frame + FRAME_BYTES);
+        Magic.setKernelStack(frame + Frame.BYTES);
     }
 
     /**
@@ -453,7 +473,7 @@ public final class SystemCalls {
                 }
                 return ready;
             }
-            if (Process.killedHere()) {
+            if (Process.interruptedHere()) {
                 return -EINTR;
             }
             try {
@@ -489,9 +509,8 @@ public final class SystemCalls {
         } catch (OutOfMemoryError e) {
             return -ENOMEM;
         }
-        // syscall left the return address in rcx.
-        long rip = Frame.register(frame, Frame.RCX);
-        long rsp = Magic.peekLong(frame + USER_RSP);
+        long rip = Frame.rip(frame);
+        long rsp = Frame.rsp(frame);
         return Process.fork(self, space, rip, rsp, registers, UserState.copyOf(frame)).pid;
     }
 
@@ -527,8 +546,7 @@ public final class SystemCalls {
             state.setFsBase(tls);
         }
         long clearTid = (flags & CLONE_CHILD_CLEARTID) != 0 ? childTid : 0;
-        // syscall left the return address in rcx.
-        Process.Runner thread = self.newThread(Frame.register(frame, Frame.RCX), stack, registers, state, clearTid);
+        Process.Runner thread = self.newThread(Frame.rip(frame), stack, registers, state, clearTid);
         if (thread == null) {
             return -EAGAIN;
         }
@@ -1455,8 +1473,26 @@ public final class SystemCalls {
             return 0;
         }
 
-        Scheduler.sleep(durationNanos / NANOS_PER_MILLISECOND + 1000 / Timer.HZ);
-        return 0;
+        long endNanos = HpetClock.nanos() + durationNanos;
+        long totalMillis = durationNanos / NANOS_PER_MILLISECOND + 1000 / Timer.HZ;
+        long deadlineMillis = Timer.uptimeMillis() + totalMillis;
+        while (true) {
+            if (Process.interruptedHere()) {
+                if (remaining != 0) {
+                    long remNanos = Math.max(0L, endNanos - HpetClock.nanos());
+                    if (!userWritable(remaining, 16)
+                            || !putLongs(remaining, remNanos / NANOS_PER_SECOND, remNanos % NANOS_PER_SECOND)) {
+                        return -EFAULT;
+                    }
+                }
+                return -EINTR;
+            }
+            long leftMillis = deadlineMillis - Timer.uptimeMillis();
+            if (leftMillis <= 0) {
+                return 0;
+            }
+            Scheduler.sleep(Math.min(leftMillis, 10));
+        }
     }
 
 }

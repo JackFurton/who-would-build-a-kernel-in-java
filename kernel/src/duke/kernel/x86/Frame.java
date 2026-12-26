@@ -12,12 +12,18 @@ public final class Frame {
     public static final String[] REGISTERS = {
         "r15", "r14", "r13", "r12", "r11", "r10", "r9", "r8", "rdi", "rsi", "rbp", "rbx", "rdx", "rcx", "rax"};
 
+    public static final int R15 = 0;
+    public static final int R14 = 1;
+    public static final int R13 = 2;
+    public static final int R12 = 3;
+    public static final int R11 = 4;
     public static final int R10 = 5;
     public static final int R9 = 6;
     public static final int R8 = 7;
     public static final int RDI = 8;
     public static final int RSI = 9;
     public static final int RBP = 10;
+    public static final int RBX = 11;
     public static final int RDX = 12;
     public static final int RCX = 13;
     public static final int RAX = 14;
@@ -28,6 +34,8 @@ public final class Frame {
     private static final int CS = 144;
     private static final int RFLAGS = 152;
     private static final int RSP = 160;
+    /** Total size of a saved interrupt/syscall frame on the kernel stack. */
+    public static final int BYTES = 176;
     /** Compiler.FPU_STATE_BYTES. */
     public static final int FPU_STATE_BYTES = 512;
 
@@ -71,7 +79,15 @@ public final class Frame {
         return Magic.peekLong(frame + RFLAGS);
     }
 
+    public static void setRflags(long frame, long rflags) {
+        Magic.pokeLong(frame + RFLAGS, rflags);
+    }
+
     public static long rsp(long frame) {
         return Magic.peekLong(frame + RSP);
+    }
+
+    public static void setRsp(long frame, long rsp) {
+        Magic.pokeLong(frame + RSP, rsp);
     }
 }

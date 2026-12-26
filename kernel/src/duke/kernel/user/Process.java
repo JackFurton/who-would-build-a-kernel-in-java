@@ -44,8 +44,14 @@ public final class Process {
         private UserState userState;
         /** CLONE_CHILD_CLEARTID's word, zeroed and woken when the thread exits; 0 for none. */
         final long clearTid;
+        /** Per-thread blocked signal mask and thread-directed pending signals. */
+        volatile long sigMask;
+        volatile long threadPending;
+        final int[] threadPendingPid = new int[Signals.MAX_SIG + 1];
+        final int[] threadPendingCode = new int[Signals.MAX_SIG + 1];
 
-        Runner(Process process, int tid, long entry, long stack, long[] registers, UserState state, long clearTid) {
+        Runner(Process process, int tid, long entry, long stack, long[] registers, UserState state, long clearTid,
+                long sigMask) {
             super(process.name);
             this.process = process;
             this.tid = tid;
@@ -54,6 +60,7 @@ public final class Process {
             this.registers = registers;
             this.userState = state;
             this.clearTid = clearTid;
+            this.sigMask = sigMask;
         }
 
         @Override
@@ -76,6 +83,7 @@ public final class Process {
     private long groupStatus;
     /** Threads that haven't ended yet. */
     private int live = 1;
+    private final List<Runner> threads = new ArrayList<>();
     /** Collected by the kernel's waitFor rather than a parent's wait4. */
     private final boolean startedByKernel;
     // The image the threads run: replaced by execve, and freed when it's left behind.
@@ -87,22 +95,28 @@ public final class Process {
     private long exitStatus;
     private UserMode.Fault fault;
     private boolean interrupted;
+    private int termSignal;
     final FileTable files = new FileTable();
+    final Signals signals;
     /** From the root, with no "." or ".." in it. Its threads share it, a fork copies it and execve keeps it. */
     volatile String workingDirectory = "/";
 
     private Process(String name, Process parent, AddressSpace space, long entry, long stack, long[] registers,
-            UserState state) {
+            UserState state, Signals signals, long sigMask) {
         this.name = name;
         this.parent = parent;
         this.startedByKernel = parent == null;
         this.group = parent == null ? this : parent.group;
         this.space = space;
+        this.signals = signals;
         synchronized (LOCK) {
             pid = ++lastPid;
             TABLE.add(this);
         }
-        thread = new Runner(this, pid, entry, stack, registers, state, 0);
+        thread = new Runner(this, pid, entry, stack, registers, state, 0, sigMask);
+        synchronized (LOCK) {
+            threads.add(thread);
+        }
     }
 
     /**
@@ -111,7 +125,7 @@ public final class Process {
      * when the kernel starts it, and then the caller has to {@link #waitFor} it.
      */
     public static Process start(String name, Process parent, AddressSpace space, long entry, long stack) {
-        Process p = new Process(name, parent, space, entry, stack, null, null);
+        Process p = new Process(name, parent, space, entry, stack, null, null, new Signals(), 0);
         p.thread.start();
         return p;
     }
@@ -128,7 +142,8 @@ public final class Process {
         Process[] processes = new Process[images.length];
         for (int i = 0; i < images.length; i++) {
             Elf.Image image = images[i];
-            processes[i] = new Process(names[i], null, image.space, image.entry, image.stack, null, null);
+            processes[i] = new Process(names[i], null, image.space, image.entry, image.stack, null, null,
+                    new Signals(), 0);
         }
         for (int i = 0; i + 1 < images.length; i++) {
             Pipe pipe = new Pipe();
@@ -148,6 +163,11 @@ public final class Process {
         return Thread.currentThread() instanceof Runner r ? r.process : null;
     }
 
+    /** The calling thread's Runner, or null for a kernel thread. */
+    static Runner currentRunner() {
+        return Thread.currentThread() instanceof Runner r ? r : null;
+    }
+
     /** The calling thread's tid, or 0 for a kernel thread. */
     static int currentTid() {
         return Thread.currentThread() instanceof Runner r ? r.tid : 0;
@@ -165,6 +185,113 @@ public final class Process {
     public static boolean killedHere() {
         Process p = current();
         return p != null && (p.group.killed || p.exiting);
+    }
+
+    /**
+     * Whether the calling thread should break out of a blocking system call (either exiting/killed
+     * or an unblocked, non-ignored signal is pending).
+     */
+    static boolean interruptedHere() {
+        return killedHere() || Signals.hasDeliverable(currentRunner());
+    }
+
+    static void wakeWaiters() {
+        synchronized (LOCK) {
+            LOCK.notifyAll();
+        }
+    }
+
+    /** Terminates the whole process with fatal signal {@code sig}. */
+    void terminateBySignal(int sig) {
+        synchronized (LOCK) {
+            if (!exiting) {
+                termSignal = sig;
+                exiting = true;
+            }
+            LOCK.notifyAll();
+        }
+    }
+
+    /** Clears pending signal bits matching {@code ~clearMask} across all threads of this process. */
+    void clearThreadPending(long keepMask) {
+        synchronized (LOCK) {
+            for (Runner r : threads) {
+                r.threadPending &= keepMask;
+            }
+        }
+    }
+
+    /** Sends {@code sig} (or checks target existence when {@code sig == 0}) per Linux kill(2). */
+    static long sendSignal(Process caller, int pid, int sig) {
+        List<Process> targets = new ArrayList<>();
+        synchronized (LOCK) {
+            if (pid > 0) {
+                for (Process p : TABLE) {
+                    if (p.pid == pid) {
+                        targets.add(p);
+                        break;
+                    }
+                }
+            } else if (pid == 0) {
+                for (Process p : TABLE) {
+                    if (p.group == caller.group && !p.ended) {
+                        targets.add(p);
+                    }
+                }
+            } else if (pid == -1) {
+                for (Process p : TABLE) {
+                    if (!p.ended) {
+                        targets.add(p);
+                    }
+                }
+            } else {
+                int pgid = -pid;
+                for (Process p : TABLE) {
+                    if (p.group.pid == pgid && !p.ended) {
+                        targets.add(p);
+                    }
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            return -SystemCalls.ESRCH;
+        }
+        if (sig == 0) {
+            return 0;
+        }
+        for (Process target : targets) {
+            target.signals.postProcess(sig, caller.pid, Signals.SI_USER);
+        }
+        return 0;
+    }
+
+    /** Sends a signal to thread {@code tid} (and optionally checks {@code tgid > 0}) per tkill/tgkill. */
+    static long sendThreadSignal(Process caller, int tgid, int tid, int sig) {
+        Runner target = null;
+        synchronized (LOCK) {
+            for (Process p : TABLE) {
+                if (p.ended || (tgid > 0 && p.pid != tgid)) {
+                    continue;
+                }
+                for (Runner r : p.threads) {
+                    if (r.tid == tid) {
+                        target = r;
+                        break;
+                    }
+                }
+                if (target != null) {
+                    break;
+                }
+            }
+        }
+        if (target == null) {
+            return -SystemCalls.ESRCH;
+        }
+        if (sig == 0) {
+            return 0;
+        }
+        Signals.postThread(target, sig, caller.pid, Signals.SI_TKILL);
+        return 0;
     }
 
     /**
@@ -188,7 +315,10 @@ public final class Process {
      * registers (rax aside, 0 in the child), FS, GS and FPU state, memory and open files.
      */
     static Process fork(Process parent, AddressSpace space, long rip, long rsp, long[] registers, UserState state) {
-        Process child = new Process(parent.name, parent, space, rip, rsp, registers, state);
+        Runner parentRunner = currentRunner();
+        long mask = parentRunner != null ? parentRunner.sigMask : 0;
+        Process child = new Process(parent.name, parent, space, rip, rsp, registers, state,
+                parent.signals.copyForFork(), mask);
         child.files.copyFrom(parent.files);
         child.workingDirectory = parent.workingDirectory;
         child.thread.start();
@@ -201,12 +331,16 @@ public final class Process {
      * where clone was asked to. Null if the process is already on its way out.
      */
     Runner newThread(long rip, long rsp, long[] registers, UserState state, long clearTid) {
+        Runner caller = currentRunner();
+        long mask = caller != null ? caller.sigMask : 0;
         synchronized (LOCK) {
             if (exiting || group.killed) {
                 return null;
             }
             live++;
-            return new Runner(this, ++lastPid, rip, rsp, registers, state, clearTid);
+            Runner r = new Runner(this, ++lastPid, rip, rsp, registers, state, clearTid, mask);
+            threads.add(r);
+            return r;
         }
     }
 
@@ -251,6 +385,7 @@ public final class Process {
             // execve only goes ahead with one thread, so nothing else runs in the old image.
             space.free();
             files.closeForExec();
+            signals.resetForExec();
             space = pendingImage.space;
             self.entry = pendingImage.entry;
             self.stack = pendingImage.stack;
@@ -259,6 +394,7 @@ public final class Process {
             pendingImage = null;
         }
         synchronized (LOCK) {
+            threads.remove(self);
             if (faulted != null && fault == null) {
                 fault = faulted;
                 exiting = true;
@@ -271,10 +407,12 @@ public final class Process {
         space.free();
         // Before it counts as ended, so whoever waits for it finds its pipes closed too.
         files.closeAll();
+        Process notifyParent;
         synchronized (LOCK) {
             ended = true;
-            interrupted = fault == null && !groupExited && status == UserMode.KILLED;
-            exitStatus = groupExited ? groupStatus : interrupted ? 0 : status;
+            interrupted = fault == null && !groupExited && termSignal == 0 && status == UserMode.KILLED;
+            exitStatus = groupExited ? groupStatus : (interrupted || termSignal != 0) ? 0 : status;
+            notifyParent = parent;
             for (int i = TABLE.size() - 1; i >= 0; i--) {
                 Process child = TABLE.get(i);
                 if (child.parent == this) {
@@ -288,6 +426,9 @@ public final class Process {
                 TABLE.remove(this);
             }
             LOCK.notifyAll();
+        }
+        if (notifyParent != null) {
+            notifyParent.signals.postProcess(Signals.SIGCHLD, pid, Signals.SI_KERNEL);
         }
     }
 
@@ -317,7 +458,9 @@ public final class Process {
 
     /** Linux's wait status: the exit code in bits 8 to 15, or the signal that ended it in bits 0 to 6. */
     public int waitStatus() {
-        return fault != null ? signalFor(fault.vector) : interrupted ? SIGINT : (int) (exitStatus & 0xFF) << 8;
+        return fault != null ? signalFor(fault.vector)
+                : termSignal != 0 ? (termSignal & 0x7F)
+                : interrupted ? SIGINT : (int) (exitStatus & 0xFF) << 8;
     }
 
     static int signalFor(int vector) {
@@ -367,7 +510,7 @@ public final class Process {
                     }
                     any = true;
                 }
-                if (killedHere()) {
+                if (interruptedHere()) {
                     return INTERRUPTED;
                 }
                 if (!any) {
