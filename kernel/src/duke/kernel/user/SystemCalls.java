@@ -243,7 +243,8 @@ public final class SystemCalls {
             OpenFile file = files().get(a0);
             result = file == null ? -EBADF : file.ioctl(a1, a2);
         } else if (number == SET_TID_ADDRESS) {
-            result = Scheduler.currentId();
+            int tid = Process.currentTid();
+            result = tid != 0 ? tid : Scheduler.currentId();
         } else if (number == SCHED_YIELD) {
             Thread.yield();
             result = 0;
