@@ -149,7 +149,11 @@ public class ShellTest {
             failures += check("mem", () -> type(serial, "mem\n"), "frames: ");
             failures += check("threads", () -> type(serial, "threads\n"), "main: running");
             failures += check("pci host bridge", () -> type(serial, "pci\n"), "00:00.0 8086:29c0 class 06.00.00");
+            failures += check("pci host bridge name", () -> type(serial, "pci\n"), "(Intel, host bridge)");
             failures += check("pci ahci", () -> type(serial, "pci\n"), "00:1f.2 8086:2922 class 01.06.01");
+            failures += check("pci ahci name", () -> type(serial, "pci\n"), "(Intel, SATA AHCI controller)");
+            failures += check("pci virtio blk name", () -> type(serial, "pci\n"), "(Red Hat/virtio, SCSI controller)");
+            failures += check("pci virtio net name", () -> type(serial, "pci\n"), "(Red Hat/virtio, Ethernet controller)");
             failures += check("ls", () -> type(serial, "ls\n"), "A Long File Name.md  16");
             failures += check("cat", () -> type(serial, "cat hello.txt\n"), "hello from FAT32");
             failures += check("cat nested", () -> type(serial, "cat docs/deeper/notes.txt\n"), "nested");
