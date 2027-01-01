@@ -27,7 +27,7 @@ public class JsTests {
     static final Path ROOT = Path.of("").toAbsolutePath();
     static final Path TESTS = ROOT.resolve("tests/js");
     static final Path OUT = ROOT.resolve("build/js-tests");
-    static final Path JSC = ROOT.resolve("compiler/build/install/dukec/bin/jsc");
+    static final Path JSC = ROOT.resolve("compiler/build/install/dukec/bin/jsc" + (Harness.WINDOWS ? ".bat" : ""));
 
     /** Which back ends to run, from JS_BACKENDS (default both): handy without Docker, which x86 needs off Linux. */
     static final String BACKENDS = System.getenv().getOrDefault("JS_BACKENDS", "x86,java,duke");
@@ -259,7 +259,7 @@ public class JsTests {
         }
         Path host = dir.resolve("JsHostMain.java");
         Files.writeString(host, HOST_MAIN);
-        List<String> javac = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin/javac").toString(),
+        List<String> javac = new ArrayList<>(List.of(javaTool("javac"),
                 "-nowarn", "-d", classes.toString(), host.toString(),
                 generated.resolve("duke/js/gen/" + moduleClass(name) + ".java").toString()));
         try (Stream<Path> runtime = Files.list(ROOT.resolve("kernel/src/duke/js/rt"))) {
@@ -269,8 +269,12 @@ public class JsTests {
         if (compiled.exit() != 0) {
             return compiled;
         }
-        return run(List.of(Path.of(System.getProperty("java.home"), "bin/java").toString(), "-Xss64m", "-cp",
+        return run(List.of(javaTool("java"), "-Xss64m", "-cp",
                 classes.toString(), "JsHostMain", moduleClass(name)));
+    }
+
+    static String javaTool(String name) {
+        return Path.of(System.getProperty("java.home"), "bin", name + (Harness.WINDOWS ? ".exe" : "")).toString();
     }
 
     static List<String> executable(Path exe) {
