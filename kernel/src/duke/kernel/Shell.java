@@ -193,7 +193,7 @@ public final class Shell {
         }
         switch (words.get(0)) {
             case "help" -> {
-                Console.println("commands: help, uptime, mem, regions, gc, cpus, threads, pci, ls [path], cat <path>, touch <path>, hexdump <path>, run <path> [args] [| <path> [args]], ping [-c <count>] <address>, nc <address> <port> [text], httpd [port], echo <text>, clear, panic, reboot");
+                Console.println("commands: help, uptime, mem, regions, gc, cpus, threads, pci, ls [path], cat <path>, touch <path>, hexdump <path>, run <path> [args] [| <path> [args]], ping [-c <count>] <address>, nc <address> <port> [text], nslookup <host>, httpd [port], echo <text>, clear, panic, reboot");
                 if (!Commands.names().isEmpty()) {
                     StringBuilder more = new StringBuilder("also:");
                     for (int i = 0; i < Commands.names().size(); i++) {
@@ -287,6 +287,17 @@ public final class Shell {
                             text.append(words.get(i));
                         }
                         nc(address, port, text == null ? null : text.toString());
+                    }
+                }
+            }
+            case "nslookup" -> {
+                String target = words.size() == 2 ? words.get(1) : null;
+                if (target == null || (Ipv4.parse(target) == null && !Dns.isValidHostname(target))) {
+                    Console.println("usage: nslookup <host>");
+                } else {
+                    Integer address = resolveHost("nslookup", target);
+                    if (address != null) {
+                        Console.println(Ipv4.format(address));
                     }
                 }
             }

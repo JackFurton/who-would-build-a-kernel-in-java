@@ -196,6 +196,10 @@ public class ShellTest {
                     "usage: ping [-c <count>] <host>");
             failures += check("ping loopback", () -> type(serial, "ping 127.0.0.1\n"), "3 sent, 3 received");
             failures += check("ping localhost", () -> type(serial, "ping -c 1 localhost\n"), "1 sent, 1 received");
+            failures += check("nslookup localhost", () -> type(serial, "nslookup localhost\n"), "127.0.0.1");
+            failures += check("nslookup needs a host", () -> type(serial, "nslookup\n"), "usage: nslookup <host>");
+            failures += check("nslookup rejects an invalid host", () -> type(serial, "nslookup 10.0.2\n"), "usage: nslookup <host>");
+            failures += check("help lists nslookup", () -> type(serial, "help\n"), "nslookup <host>");
             failures += check("cat /etc/resolv.conf", () -> type(serial, "cat /etc/resolv.conf\n"),
                     "nameserver 10.0.3.3");
             failures += check("a program reads /etc/resolv.conf", () -> type(serial, "run /bin/cat /etc/resolv.conf\n"),
