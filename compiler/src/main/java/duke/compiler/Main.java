@@ -11,12 +11,14 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * {@code dukec --classes DIR --entry pkg/Class.method --output kernel.elf [--map kernel.map] [--include pkg/Class|pkg/]... [--user] [--template]}
+ * {@code dukec --classes DIR --entry pkg/Class.method --output kernel.elf [--map kernel.map] [--include pkg/Class|pkg/]... [--user] [--template] [--dump-ir FILTER]}
  *
  * <p>{@code --include} adds classes (or whole packages, with a trailing slash) that are compiled in and
  * initialized at boot though nothing refers to them. {@link Compiler#DEFAULT_INCLUDES} are always on.
  * {@code --user} builds a static Linux executable for ring 3 instead of a kernel.
  * {@code --template} selects the original template code generator instead of the default SSA back end.
+ * {@code --dump-ir} prints register-allocated SSA IR to standard error for every method whose symbol
+ * contains {@code FILTER}.
  */
 public final class Main {
 
@@ -31,6 +33,7 @@ public final class Main {
         List<String> includes = new ArrayList<>(Compiler.DEFAULT_INCLUDES);
         boolean user = false;
         boolean ssa = true;
+        String dumpIr = null;
         for (int i = 0; i < args.length; i++) {
             String value = i + 1 < args.length ? args[i + 1] : null;
             switch (args[i]) {
@@ -39,6 +42,7 @@ public final class Main {
                 case "--output" -> output = Path.of(require(value, args[i]));
                 case "--map" -> map = Path.of(require(value, args[i]));
                 case "--include" -> includes.add(require(value, args[i]));
+                case "--dump-ir" -> dumpIr = require(value, args[i]);
                 case "--user" -> {
                     user = true;
                     continue;
@@ -72,6 +76,9 @@ public final class Main {
             }
             if (!ssa) {
                 compiler.templateMode();
+            }
+            if (dumpIr != null) {
+                compiler.dumpIr(dumpIr);
             }
             includes.forEach(compiler::include);
             Image image = compiler.compile(entry.substring(0, dot), entry.substring(dot + 1));
@@ -108,7 +115,7 @@ public final class Main {
 
     private static void usage(String problem) {
         System.err.println("dukec: " + problem);
-        System.err.println("usage: dukec --classes DIR --entry pkg/Class.method --output kernel.elf [--map kernel.map] [--include pkg/Class|pkg/]... [--user] [--template]");
+        System.err.println("usage: dukec --classes DIR --entry pkg/Class.method --output kernel.elf [--map kernel.map] [--include pkg/Class|pkg/]... [--user] [--template] [--dump-ir FILTER]");
         System.exit(2);
     }
 }

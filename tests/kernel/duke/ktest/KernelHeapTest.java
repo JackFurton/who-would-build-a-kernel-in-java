@@ -11,8 +11,13 @@ import duke.rt.Magic;
 final class KernelHeapTest {
 
     static void testNewObjectsComeFromTheGrowableRegion() {
+        // The array header makes this request larger than the entire 4 MiB early arena.
+        byte[] beyondEarlyArena = new byte[4 * 1024 * 1024];
+        beyondEarlyArena[0] = 0x5a;
         Object o = new Object();
         long address = Magic.addressOf(o);
+        assertTrue(Heap.inGrowableRegion(beyondEarlyArena), "large allocation in the growable region");
+        assertEquals(0x5a, beyondEarlyArena[0], "large allocation remains live");
         assertTrue(Heap.inGrowableRegion(o), "0x" + Long.toHexString(address) + " in the kernel heap region");
         assertTrue(address >= KernelHeap.BASE && address < KernelHeap.LIMIT, "inside the reserved range");
     }

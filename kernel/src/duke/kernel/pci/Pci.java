@@ -92,13 +92,31 @@ public final class Pci {
             return segment == 0 ? bdf : hex(segment, 4) + ":" + bdf;
         }
 
-        /** {@code 00:1f.2 8086:2922 class 01.06.01 bar4 io 0xc040 bar5 mem 0xfebd5000}, like lspci -n. */
+        /**
+         * {@code 00:1f.2 8086:2922 class 01.06.01 bar4 io 0xc040 bar5 mem 0xfebd5000 (Intel, SATA AHCI controller)},
+         * like lspci -n with readable vendor and class names when known.
+         */
         public String describe() {
             StringBuilder sb = new StringBuilder(address()).append(' ').append(hex(vendorId, 4)).append(':').append(hex(deviceId, 4))
                     .append(" class ").append(hex(classCode, 2)).append('.').append(hex(subclass, 2))
                     .append('.').append(hex(progIf, 2));
             for (Bar bar : bars) {
                 sb.append(" bar").append(bar.index).append(bar.io ? " io 0x" : " mem 0x").append(Long.toHexString(bar.address));
+            }
+            String vendor = vendorName(vendorId);
+            String kind = className(classCode, subclass, progIf);
+            if (vendor != null || kind != null) {
+                sb.append(" (");
+                if (vendor != null) {
+                    sb.append(vendor);
+                }
+                if (vendor != null && kind != null) {
+                    sb.append(", ");
+                }
+                if (kind != null) {
+                    sb.append(kind);
+                }
+                sb.append(')');
             }
             return sb.toString();
         }
@@ -217,6 +235,92 @@ public final class Pci {
         private static boolean present(long config) {
             return (Magic.peekInt(config) & 0xFFFF) != 0xFFFF;
         }
+    }
+
+    static String vendorName(int vendorId) {
+        return switch (vendorId) {
+            case 0x1022 -> "AMD";
+            case 0x10de -> "NVIDIA";
+            case 0x10ec -> "Realtek";
+            case 0x1234 -> "QEMU";
+            case 0x15ad -> "VMware";
+            case 0x1af4 -> "Red Hat/virtio";
+            case 0x1b36 -> "Red Hat/QEMU";
+            case 0x8086 -> "Intel";
+            case 0x80ee -> "VirtualBox";
+            default -> null;
+        };
+    }
+
+    static String className(int classCode, int subclass, int progIf) {
+        return switch (classCode) {
+            case 0x00 -> switch (subclass) {
+                case 0x00 -> "non-VGA unclassified";
+                case 0x01 -> "VGA-compatible unclassified";
+                default -> "unclassified";
+            };
+            case 0x01 -> switch (subclass) {
+                case 0x00 -> "SCSI controller";
+                case 0x01 -> "IDE controller";
+                case 0x02 -> "floppy controller";
+                case 0x04 -> "RAID controller";
+                case 0x05 -> "ATA controller";
+                case 0x06 -> progIf == 0x01 ? "SATA AHCI controller" : "SATA controller";
+                case 0x07 -> "SAS controller";
+                case 0x08 -> progIf == 0x02 ? "NVMe controller" : "NVM controller";
+                default -> "mass storage controller";
+            };
+            case 0x02 -> switch (subclass) {
+                case 0x00 -> "Ethernet controller";
+                default -> "network controller";
+            };
+            case 0x03 -> switch (subclass) {
+                case 0x00 -> "VGA compatible controller";
+                case 0x01 -> "XGA compatible controller";
+                case 0x02 -> "3D controller";
+                default -> "display controller";
+            };
+            case 0x04 -> switch (subclass) {
+                case 0x01 -> "audio device";
+                case 0x03 -> "HD audio device";
+                default -> "multimedia controller";
+            };
+            case 0x05 -> switch (subclass) {
+                case 0x00 -> "RAM memory";
+                case 0x01 -> "flash memory";
+                default -> "memory controller";
+            };
+            case 0x06 -> switch (subclass) {
+                case 0x00 -> "host bridge";
+                case 0x01 -> "ISA bridge";
+                case 0x02 -> "EISA bridge";
+                case 0x04, 0x09 -> "PCI-to-PCI bridge";
+                default -> "bridge";
+            };
+            case 0x07 -> switch (subclass) {
+                case 0x00 -> "serial controller";
+                default -> "communication controller";
+            };
+            case 0x08 -> switch (subclass) {
+                case 0x00 -> "PIC";
+                case 0x01 -> "DMA controller";
+                case 0x02 -> "timer";
+                case 0x03 -> "RTC";
+                default -> "system peripheral";
+            };
+            case 0x0c -> switch (subclass) {
+                case 0x03 -> switch (progIf) {
+                    case 0x00 -> "UHCI USB controller";
+                    case 0x10 -> "OHCI USB controller";
+                    case 0x20 -> "EHCI USB controller";
+                    case 0x30 -> "xHCI USB controller";
+                    default -> "USB controller";
+                };
+                case 0x05 -> "SMBus controller";
+                default -> "serial bus controller";
+            };
+            default -> null;
+        };
     }
 
     static String hex(int value, int digits) {

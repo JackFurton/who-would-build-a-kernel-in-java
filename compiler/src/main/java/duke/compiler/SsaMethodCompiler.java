@@ -92,6 +92,181 @@ final class SsaMethodCompiler {
         SsaOptimize.run(fn);
         SsaBuilder.splitCriticalEdges(fn);
         this.alloc = LinearScan.allocate(program, fn);
+        String filter = program.dumpIrFilter();
+        String symbol = Compiler.methodSymbol(method.ownerName(), method.name(), method.descriptor());
+        if (filter != null && symbol.contains(filter)) {
+            System.err.print(formatIr(symbol, fn, alloc));
+        }
+    }
+
+    static String formatIr(String symbol, Function fn, LinearScan.Allocation alloc) {
+        StringBuilder out = new StringBuilder();
+        out.append("=== SSA IR: ").append(symbol).append(" (frameSlots=").append(alloc.frameSlots());
+        if (fn.synchronizedMethod) {
+            out.append(", synchronized");
+        }
+        out.append(") ===\n");
+        if (!fn.params.isEmpty()) {
+            for (Value p : fn.params) {
+                out.append("  param ").append(formatDef(p)).append(" (slot=").append(p.paramSlot).append(")\n");
+            }
+        }
+        for (Block b : fn.blocks) {
+            out.append(b).append(" (preds: ").append(b.preds).append(", succs: ").append(b.succs).append(")");
+            if (b.isHandler) {
+                out.append(" [handler]");
+            }
+            if (b.synthetic) {
+                out.append(" [synthetic]");
+            }
+            out.append(":\n");
+            for (Phi phi : b.phis) {
+                out.append("  ").append(formatDef(phi.result)).append(" = PHI [");
+                boolean first = true;
+                for (Map.Entry<Block, Value> entry : phi.inputs.entrySet()) {
+                    if (!first) {
+                        out.append(", ");
+                    }
+                    first = false;
+                    out.append(entry.getKey()).append(": ").append(entry.getValue());
+                }
+                out.append("]\n");
+            }
+            for (Insn ins : b.insns) {
+                out.append("  ");
+                if (ins.result != null) {
+                    out.append(formatDef(ins.result)).append(" = ");
+                }
+                out.append(ins.op.name());
+                appendInsnPayload(out, ins);
+                if (ins.nonNull) {
+                    out.append(" [nonNull]");
+                }
+                if (ins.inBounds) {
+                    out.append(" [inBounds]");
+                }
+                if (ins.nonZeroDivisor) {
+                    out.append(" [nonZeroDiv]");
+                }
+                if (ins.nonNegOneDivisor) {
+                    out.append(" [nonNegOneDiv]");
+                }
+                if (ins.backEdge) {
+                    out.append(" [backEdge]");
+                }
+                List<Value> liveBefore = alloc.liveBefore().get(ins);
+                if (liveBefore != null && !liveBefore.isEmpty()) {
+                    out.append(" [liveBefore=").append(liveBefore).append(']');
+                }
+                List<Value> liveAfter = alloc.liveAfter().get(ins);
+                if (liveAfter != null && !liveAfter.isEmpty()) {
+                    out.append(" [liveAfter=").append(liveAfter).append(']');
+                }
+                if (ins.line >= 0) {
+                    out.append(" ; line ").append(ins.line);
+                }
+                out.append('\n');
+            }
+        }
+        out.append('\n');
+        return out.toString();
+    }
+
+    private static String formatDef(Value v) {
+        if (v.location != null) {
+            return v + " @ " + v.location;
+        }
+        return v.toString();
+    }
+
+    private static void appendInsnPayload(StringBuilder out, Insn ins) {
+        switch (ins.op) {
+            case CONST_INT -> out.append(' ').append(ins.imm);
+            case CONST_LONG -> out.append(' ').append(ins.imm).append('L');
+            case CONST_FLOAT -> out.append(' ').append(Float.intBitsToFloat((int) ins.imm)).append('f');
+            case CONST_DOUBLE -> out.append(' ').append(Double.longBitsToDouble(ins.imm));
+            case CONST_STRING, CONST_CLASS, INSTANCEOF, CHECKCAST -> out.append(' ').append(ins.str);
+            case CONST_NULL -> { }
+            case LOAD_LOCAL -> out.append(" local=").append(ins.localSlot).append(ins.localIsRef ? ":REF" : "");
+            case STORE_LOCAL -> {
+                out.append(" local=").append(ins.localSlot).append(ins.localIsRef ? ":REF" : "");
+                appendArgs(out, ins.args);
+            }
+            case GETSTATIC, PUTSTATIC, GETFIELD, PUTFIELD -> {
+                out.append(' ');
+                if (ins.extra instanceof ClassPool.ResolvedField f) {
+                    out.append(f.ownerName()).append('.').append(f.name()).append(':').append(ins.descriptor);
+                } else {
+                    out.append(ins.descriptor);
+                }
+                appendArgs(out, ins.args);
+            }
+            case CALL_STATIC, CALL_SPECIAL, CALL_VIRTUAL, CALL_INTERFACE, CALL_DYNAMIC -> {
+                out.append(' ').append(ins.owner).append('.').append(ins.name).append(ins.descriptor);
+                appendArgs(out, ins.args);
+            }
+            case MAGIC -> {
+                out.append(' ').append(ins.name);
+                appendArgs(out, ins.args);
+            }
+            case NEW_OBJECT -> out.append(' ').append(ins.owner);
+            case NEW_ARRAY -> {
+                out.append(' ').append(ins.descriptor);
+                appendArgs(out, ins.args);
+            }
+            case NEW_MULTI_ARRAY -> {
+                out.append(' ').append(ins.descriptor).append(" dims=").append(ins.imm);
+                appendArgs(out, ins.args);
+            }
+            case ARRAY_LOAD, ARRAY_STORE -> {
+                if (ins.typeKind != null) {
+                    out.append(' ').append(ins.typeKind);
+                }
+                appendArgs(out, ins.args);
+            }
+            case GOTO -> out.append(" -> ").append(ins.target);
+            case IF_ZERO, IF_CMP, IF_LONG_CMP, IF_NULL, IF_TEST -> {
+                out.append(' ').append(ins.cond);
+                appendArgs(out, ins.args);
+                out.append(" -> ").append(ins.target).append(" else ").append(ins.fallthrough);
+            }
+            case TABLE_SWITCH -> {
+                appendArgs(out, ins.args);
+                out.append(" low=").append(ins.switchLow).append(" default=").append(ins.target).append(" targets=[");
+                for (int i = 0; i < ins.switchTargets.length; i++) {
+                    if (i > 0) {
+                        out.append(", ");
+                    }
+                    out.append(ins.switchLow + i).append("->").append(ins.switchTargets[i]);
+                }
+                out.append(']');
+            }
+            case LOOKUP_SWITCH -> {
+                appendArgs(out, ins.args);
+                out.append(" default=").append(ins.target).append(" cases=[");
+                for (int i = 0; i < ins.switchTargets.length; i++) {
+                    if (i > 0) {
+                        out.append(", ");
+                    }
+                    out.append(ins.switchKeys[i]).append("->").append(ins.switchTargets[i]);
+                }
+                out.append(']');
+            }
+            default -> appendArgs(out, ins.args);
+        }
+    }
+
+    private static void appendArgs(StringBuilder out, Value[] args) {
+        if (args == null || args.length == 0) {
+            return;
+        }
+        out.append(' ');
+        for (int i = 0; i < args.length; i++) {
+            if (i > 0) {
+                out.append(", ");
+            }
+            out.append(args[i]);
+        }
     }
 
     static void compile(Compiler program, ClassPool.ResolvedMethod method) {
