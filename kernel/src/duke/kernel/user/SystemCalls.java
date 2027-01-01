@@ -30,6 +30,8 @@ public final class SystemCalls {
     public static final int FCNTL = 72;
     public static final int FSYNC = 74;
     public static final int FDATASYNC = 75;
+    public static final int TRUNCATE = 76;
+    public static final int FTRUNCATE = 77;
     public static final int FSTAT = 5;
     public static final int LSTAT = 6;
     public static final int POLL = 7;
@@ -109,6 +111,7 @@ public final class SystemCalls {
     public static final int ENOTDIR = 20;
     public static final int EBUSY = 16;
     public static final int EEXIST = 17;
+    public static final int EXDEV = 18;
     public static final int EISDIR = 21;
     public static final int EFBIG = 27;
     public static final int ENOSPC = 28;
@@ -219,6 +222,11 @@ public final class SystemCalls {
         } else if (number == FSYNC || number == FDATASYNC) {
             OpenFile file = files().get(a0);
             result = file == null ? -EBADF : file.sync();
+        } else if (number == TRUNCATE) {
+            result = truncatePath(a0, a1);
+        } else if (number == FTRUNCATE) {
+            OpenFile file = files().get(a0);
+            result = file == null ? -EBADF : file.truncate(a1);
         } else if (number == DUP) {
             result = files().dup(a0);
         } else if (number == DUP2) {
@@ -627,20 +635,31 @@ public final class SystemCalls {
             return -ENAMETOOLONG;
         }
         path = resolve(AT_FDCWD, path);
-        Fat fs = Fat.mounted();
-        if (fs == null) {
-            return -ENOENT;
-        }
         byte[] file;
-        try {
-            if (fs.lookup(path).directory) {
+        if (Tmpfs.handles(path)) {
+            try {
+                file = Tmpfs.readFile(path);
+            } catch (IllegalArgumentException e) {
                 return -EACCES;
             }
-            file = fs.read(path);
-        } catch (IllegalArgumentException e) {
-            return -ENOENT;
-        } catch (IllegalStateException e) {
-            return -EIO;
+            if (file == null) {
+                return -ENOENT;
+            }
+        } else {
+            Fat fs = Fat.mounted();
+            if (fs == null) {
+                return -ENOENT;
+            }
+            try {
+                if (fs.lookup(path).directory) {
+                    return -EACCES;
+                }
+                file = fs.read(path);
+            } catch (IllegalArgumentException e) {
+                return -ENOENT;
+            } catch (IllegalStateException e) {
+                return -EIO;
+            }
         }
         try {
             self.replaceImage(Elf.load(file, argv, envp));
@@ -779,6 +798,9 @@ public final class SystemCalls {
         if (path == null) {
             return notDirectory(directory);
         }
+        if (Tmpfs.handles(path)) {
+            return openTmpfs(path, flags, access, writing);
+        }
         Fat fs = Fat.mounted();
         if (fs == null) {
             return openVirtual(path, flags, access, writing);
@@ -833,6 +855,17 @@ public final class SystemCalls {
             return -EIO;
         }
         return files().add(file, (flags & O_CLOEXEC) != 0, access);
+    }
+
+    private static long openTmpfs(String path, long flags, int access, boolean writing) {
+        int[] error = new int[1];
+        OpenFile file = Tmpfs.open(path, flags, access, writing, error);
+        if (file == null) {
+            return error[0];
+        }
+        int fd = files().add(file, (flags & O_CLOEXEC) != 0, access);
+        file.release();
+        return fd;
     }
 
     private static long openVirtual(String path, long flags, int access, boolean writing) {
@@ -917,6 +950,20 @@ public final class SystemCalls {
         String toPath = to == null ? null : resolve(toDirectory, to);
         if (to != null && toPath == null) {
             return notDirectory(toDirectory);
+        }
+        boolean fromTmp = Tmpfs.handles(fromPath);
+        boolean toTmp = toPath != null && Tmpfs.handles(toPath);
+        if (fromTmp || toTmp) {
+            if (toPath != null && fromTmp != toTmp) {
+                return -EXDEV;
+            }
+            if (make) {
+                return Tmpfs.mkdir(fromPath);
+            }
+            if (toPath != null) {
+                return Tmpfs.rename(fromPath, toPath);
+            }
+            return Tmpfs.remove(fromPath, (flags & AT_REMOVEDIR) != 0);
         }
         Fat fs = Fat.mounted();
         if (fs == null) {
@@ -1036,6 +1083,24 @@ public final class SystemCalls {
         return putStat(buffer, file.mode(), file.size(), file.inode());
     }
 
+    private static long truncatePath(long pathAddress, long length) {
+        String path = userString(pathAddress);
+        if (path == null) {
+            return -EFAULT;
+        }
+        if (path.isEmpty()) {
+            return -ENOENT;
+        }
+        if (path.length() >= PATH_MAX) {
+            return -ENAMETOOLONG;
+        }
+        path = resolve(AT_FDCWD, path);
+        if (Tmpfs.handles(path)) {
+            return Tmpfs.truncate(path, length);
+        }
+        return -ENOSYS;
+    }
+
     private static long fstatfs(long fd, long buffer) {
         OpenFile file = files().get(fd);
         if (file == null) {
@@ -1043,6 +1108,9 @@ public final class SystemCalls {
         }
         if (!userWritable(buffer, STATFS_BYTES)) {
             return -EFAULT;
+        }
+        if (Tmpfs.owns(file)) {
+            return Tmpfs.putStatfs(buffer);
         }
         if (!(file instanceof DiskFile)) {
             return -EINVAL;
@@ -1068,6 +1136,9 @@ public final class SystemCalls {
         path = resolve(AT_FDCWD, path);
         if (!userWritable(buffer, STATFS_BYTES)) {
             return -EFAULT;
+        }
+        if (Tmpfs.handles(path)) {
+            return Tmpfs.statfs(path, buffer);
         }
         Fat fs = Fat.mounted();
         if (fs == null) {
@@ -1131,6 +1202,9 @@ public final class SystemCalls {
         if (!userWritable(buffer, STAT_BYTES)) {
             return -EFAULT;
         }
+        if (Tmpfs.handles(path)) {
+            return Tmpfs.stat(path, buffer);
+        }
         Fat fs = Fat.mounted();
         if (fs == null) {
             return statVirtual(path, buffer);
@@ -1176,6 +1250,9 @@ public final class SystemCalls {
         path = resolve(directory, path);
         if (path == null) {
             return notDirectory(directory);
+        }
+        if (Tmpfs.handles(path)) {
+            return Tmpfs.access(path, mode);
         }
         Fat fs = Fat.mounted();
         if (fs == null) {
@@ -1399,6 +1476,14 @@ public final class SystemCalls {
             return -ENAMETOOLONG;
         }
         path = resolve(AT_FDCWD, path);
+        if (Tmpfs.handles(path)) {
+            long err = Tmpfs.checkChdir(path);
+            if (err != 0) {
+                return err;
+            }
+            self.workingDirectory = withoutSlash(path);
+            return 0;
+        }
         Fat fs = Fat.mounted();
         if (fs == null) {
             if (VirtualFiles.isDirectory(withoutSlash(path))) {

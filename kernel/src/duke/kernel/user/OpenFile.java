@@ -62,8 +62,13 @@ abstract class OpenFile {
         return 0;
     }
 
-    /** fsync and fdatasync: only disk files have anything to write back. */
+    /** fsync and fdatasync: only disk/tmpfs files have anything to write back. */
     long sync() {
+        return -SystemCalls.EINVAL;
+    }
+
+    /** ftruncate(2): supported on writable tmpfs files. */
+    long truncate(long length) {
         return -SystemCalls.EINVAL;
     }
 

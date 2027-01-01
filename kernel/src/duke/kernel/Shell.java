@@ -14,6 +14,7 @@ import duke.kernel.pci.Pci;
 import duke.kernel.time.Timer;
 import duke.kernel.user.Elf;
 import duke.kernel.user.Process;
+import duke.kernel.user.Tmpfs;
 import duke.kernel.user.UserMode;
 import duke.kernel.user.VirtualFiles;
 import duke.rt.Heap;
@@ -344,6 +345,16 @@ public final class Shell {
     }
 
     private static void ls(String path) {
+        if (Tmpfs.handles(path)) {
+            try {
+                for (String line : Tmpfs.listFormatted(path)) {
+                    Console.println(line);
+                }
+            } catch (IllegalArgumentException e) {
+                Console.println("ls: " + e.getMessage());
+            }
+            return;
+        }
         Fat fs = Fat.mounted();
         if (fs != null) {
             try {
@@ -462,23 +473,36 @@ public final class Shell {
     }
 
     private static void cat(String path) {
-        Fat fs = Fat.mounted();
         byte[] contents = null;
-        if (fs != null) {
+        if (Tmpfs.handles(path)) {
             try {
-                contents = fs.read(path);
+                contents = Tmpfs.readFile(path);
             } catch (IllegalArgumentException e) {
-                contents = VirtualFiles.read(path);
-                if (contents == null) {
-                    Console.println("cat: " + e.getMessage());
-                    return;
-                }
+                Console.println("cat: " + e.getMessage());
+                return;
+            }
+            if (contents == null) {
+                Console.println("cat: no such file: " + path);
+                return;
             }
         } else {
-            contents = VirtualFiles.read(path);
-            if (contents == null) {
-                Console.println("cat: no filesystem mounted");
-                return;
+            Fat fs = Fat.mounted();
+            if (fs != null) {
+                try {
+                    contents = fs.read(path);
+                } catch (IllegalArgumentException e) {
+                    contents = VirtualFiles.read(path);
+                    if (contents == null) {
+                        Console.println("cat: " + e.getMessage());
+                        return;
+                    }
+                }
+            } else {
+                contents = VirtualFiles.read(path);
+                if (contents == null) {
+                    Console.println("cat: no filesystem mounted");
+                    return;
+                }
             }
         }
         StringBuilder text = new StringBuilder();
@@ -532,6 +556,14 @@ public final class Shell {
     }
 
     private static void touch(String path) {
+        if (Tmpfs.handles(path)) {
+            try {
+                Tmpfs.touch(path);
+            } catch (IllegalArgumentException e) {
+                Console.println("touch: " + e.getMessage());
+            }
+            return;
+        }
         Fat fs = Fat.mounted();
         if (fs == null) {
             Console.println("touch: no filesystem mounted");
@@ -554,18 +586,30 @@ public final class Shell {
     }
 
     private static void hexdump(String path) {
-        Fat fs = Fat.mounted();
-        if (fs == null) {
-            Console.println("hexdump: no filesystem mounted");
-            return;
-        }
-
         byte[] contents;
-        try {
-            contents = fs.read(path);
-        } catch (IllegalArgumentException e) {
-            Console.println("hexdump: " + e.getMessage());
-            return;
+        if (Tmpfs.handles(path)) {
+            try {
+                contents = Tmpfs.readFile(path);
+            } catch (IllegalArgumentException e) {
+                Console.println("hexdump: " + e.getMessage());
+                return;
+            }
+            if (contents == null) {
+                Console.println("hexdump: no such file: " + path);
+                return;
+            }
+        } else {
+            Fat fs = Fat.mounted();
+            if (fs == null) {
+                Console.println("hexdump: no filesystem mounted");
+                return;
+            }
+            try {
+                contents = fs.read(path);
+            } catch (IllegalArgumentException e) {
+                Console.println("hexdump: " + e.getMessage());
+                return;
+            }
         }
 
         String hex = "0123456789abcdef";

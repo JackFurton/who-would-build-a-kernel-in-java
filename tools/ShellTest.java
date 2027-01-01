@@ -216,6 +216,9 @@ public class ShellTest {
             failures += check("cat /proc/version", () -> type(serial, "cat /proc/version\n"), "Duke version 0.8");
             failures += check("a program reads /proc/meminfo", () -> type(serial, "run /bin/cat /proc/meminfo\n"),
                     "MemFree:");
+            failures += check("touch /tmp/hello", () -> type(serial, "touch /tmp/hello\nls /tmp\n"), "hello  0");
+            failures += check("touch /tmp refuses directory", () -> type(serial, "touch /tmp\n"), "is a directory");
+            failures += check("cat /tmp/hello", () -> type(serial, "cat /tmp/hello\n"), "duke> ");
             failures += check("help lists the ping count option", () -> type(serial, "help\n"),
                     "ping [-c <count>] <address>");
             failures += check("tcp to a server on the host",
