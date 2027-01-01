@@ -71,7 +71,7 @@ final class PipeTest {
         fdCall(c, SystemCalls.CLOSE, d + FDS + 8, 0, 0, r + 48);
         fdCall(c, SystemCalls.WRITE, d + FDS + 12, d + MESSAGE, 5, r + 56);
         fdCall(c, SystemCalls.FSTAT, d + FDS, d + BIG, 0, r + 64);
-        c.call(SystemCalls.PIPE2, d + FDS + 16, 0x800, 0, r + 72);
+        c.call(SystemCalls.PIPE2, d + FDS + 16, 0x1000, 0, r + 72);
         long[] status = new long[1];
         byte[] page = p.startAndCollect(c.park(d), null, status);
 
@@ -88,7 +88,92 @@ final class PipeTest {
         assertEquals(-SystemCalls.EPIPE, result(page, 7), "EPIPE once no read end is left");
         assertEquals(0, result(page, 8), "fstat");
         assertEquals(0010600, page[BIG + 24] & 0xFF | (page[BIG + 25] & 0xFF) << 8, "a FIFO");
-        assertEquals(-SystemCalls.EINVAL, result(page, 9), "no O_NONBLOCK yet");
+        assertEquals(-SystemCalls.EINVAL, result(page, 9), "unknown pipe2 flag");
+        assertEquals(0, status[0], "exit status");
+    }
+
+    static void testNonBlockingReadAndFlags() throws InterruptedException {
+        Program p = new Program();
+        long d = p.data;
+        long r = d + RESULTS;
+        message(p, "x");
+        // Ignore SIGPIPE so the broken-pipe write below returns -EPIPE instead of terminating the test.
+        Magic.pokeLong(p.kernelView(320), Signals.SIG_IGN);
+        Code c = new Code()
+                .call6(SystemCalls.RT_SIGACTION, Signals.SIGPIPE, d + 320, 0, 8, 0, 0, d + 352)
+                .call(SystemCalls.PIPE2, d + FDS, SystemCalls.O_NONBLOCK, 0, r);
+        fdCall(c, SystemCalls.READ, d + FDS, d + BUFFER, 64, r + 8);
+        // A second pipe with both O_NONBLOCK and O_CLOEXEC.
+        c.call(SystemCalls.PIPE2, d + FDS + 8, SystemCalls.O_NONBLOCK | SystemCalls.O_CLOEXEC, 0, r + 16);
+        fdCall(c, SystemCalls.FCNTL, d + FDS + 8, SystemCalls.F_GETFD, 0, r + 24);
+        fdCall(c, SystemCalls.FCNTL, d + FDS + 12, SystemCalls.F_GETFD, 0, r + 32);
+        fdCall(c, SystemCalls.READ, d + FDS + 8, d + BUFFER, 64, r + 40);
+        fdCall(c, SystemCalls.CLOSE, d + FDS + 12, 0, 0, r + 48);
+        fdCall(c, SystemCalls.READ, d + FDS + 8, d + BUFFER, 64, r + 56);
+        // Closing the read end still gives EPIPE on a non-blocking write.
+        fdCall(c, SystemCalls.CLOSE, d + FDS, 0, 0, r + 64);
+        fdCall(c, SystemCalls.WRITE, d + FDS + 4, d + MESSAGE, 1, r + 72);
+        long[] status = new long[1];
+        byte[] page = p.startAndCollect(c.park(d), null, status);
+
+        assertEquals(0, result(page, 0), "pipe2 with O_NONBLOCK");
+        assertEquals(-SystemCalls.EAGAIN, result(page, 1), "empty read with writer open");
+        assertEquals(0, result(page, 2), "pipe2 with O_NONBLOCK | O_CLOEXEC");
+        assertEquals(SystemCalls.FD_CLOEXEC, result(page, 3), "read end FD_CLOEXEC");
+        assertEquals(SystemCalls.FD_CLOEXEC, result(page, 4), "write end FD_CLOEXEC");
+        assertEquals(-SystemCalls.EAGAIN, result(page, 5), "empty read on second pipe");
+        assertEquals(0, result(page, 6), "second write end closed");
+        assertEquals(0, result(page, 7), "EOF when write end closed");
+        assertEquals(0, result(page, 8), "read end closed");
+        assertEquals(-SystemCalls.EPIPE, result(page, 9), "EPIPE on non-blocking write");
+        assertEquals(0, status[0], "exit status");
+    }
+
+    static void testNonBlockingWrite() throws InterruptedException {
+        Program p = new Program();
+        long d = p.data;
+        long r = d + RESULTS;
+        message(p, "x");
+        Code c = new Code().call(SystemCalls.PIPE2, d + FDS, SystemCalls.O_NONBLOCK, 0, r);
+        // Fill the pipe (65536 bytes = 32 * 2048).
+        c.b(0x41, 0xBC).imm32(32);                                          // mov r12d, 32
+        int fill = c.position();
+        fdCall(c, SystemCalls.WRITE, d + FDS + 4, d + BIG, BIG_BYTES, r + 8);
+        c.b(0x41, 0xFF, 0xCC).jcc(0x5, fill);                               // dec r12d; jnz fill
+        fdCall(c, SystemCalls.WRITE, d + FDS + 4, d + MESSAGE, 1, r + 16);
+        // Make room for 1000 bytes: a 2048-byte (<= PIPE_BUF) write must fail with EAGAIN.
+        fdCall(c, SystemCalls.READ, d + FDS, d + BIG, 1000, r + 24);
+        fdCall(c, SystemCalls.WRITE, d + FDS + 4, d + BIG, BIG_BYTES, r + 32);
+        // An 8192-byte (> PIPE_BUF) write puts in the 1000 bytes that fit.
+        c.mmap(8192, SystemCalls.PROT_READ | SystemCalls.PROT_WRITE,
+                SystemCalls.MAP_PRIVATE | SystemCalls.MAP_ANONYMOUS, -1);
+        c.b(0x49, 0x89, 0xC5).b(0x48, 0x89, 0x04, 0x25).imm32(r + 40);      // mov r13, rax; mov [r + 40], rax
+        c.movEax(SystemCalls.WRITE).b(0x8B, 0x3C, 0x25).imm32(d + FDS + 4)
+                .b(0x4C, 0x89, 0xEE).movEdx(8192).syscall()
+                .b(0x48, 0x89, 0x04, 0x25).imm32(r + 48);
+        fdCall(c, SystemCalls.WRITE, d + FDS + 4, d + MESSAGE, 1, r + 56);
+        // Make room for 5000 bytes (> PIPE_BUF): an 8192-byte write returns 5000 across two chunks.
+        c.movEax(SystemCalls.READ).b(0x8B, 0x3C, 0x25).imm32(d + FDS)
+                .b(0x4C, 0x89, 0xEE).movEdx(5000).syscall()
+                .b(0x48, 0x89, 0x04, 0x25).imm32(r + 64);
+        c.movEax(SystemCalls.WRITE).b(0x8B, 0x3C, 0x25).imm32(d + FDS + 4)
+                .b(0x4C, 0x89, 0xEE).movEdx(8192).syscall()
+                .b(0x48, 0x89, 0x04, 0x25).imm32(r + 72);
+        fdCall(c, SystemCalls.WRITE, d + FDS + 4, d + MESSAGE, 1, r + 80);
+        long[] status = new long[1];
+        byte[] page = p.startAndCollect(c.park(d), null, status);
+
+        assertEquals(0, result(page, 0), "pipe2 with O_NONBLOCK");
+        assertEquals(BIG_BYTES, result(page, 1), "last chunk filling pipe");
+        assertEquals(-SystemCalls.EAGAIN, result(page, 2), "write into full pipe");
+        assertEquals(1000, result(page, 3), "drained 1000 bytes");
+        assertEquals(-SystemCalls.EAGAIN, result(page, 4), "small write that doesn't fit");
+        assertTrue(result(page, 5) > 0, "mmap");
+        assertEquals(1000, result(page, 6), "big write puts in 1000 bytes");
+        assertEquals(-SystemCalls.EAGAIN, result(page, 7), "pipe full again");
+        assertEquals(5000, result(page, 8), "drained 5000 bytes");
+        assertEquals(5000, result(page, 9), "big write spans chunks and puts in 5000 bytes");
+        assertEquals(-SystemCalls.EAGAIN, result(page, 10), "pipe full after crossing chunk");
         assertEquals(0, status[0], "exit status");
     }
 

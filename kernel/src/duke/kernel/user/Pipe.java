@@ -20,8 +20,8 @@ final class Pipe {
     // Waiters check this often for their process being killed, as console reads and futexes do.
     private static final long POLL_MILLIS = 10;
 
-    final End reader = new End(this, true);
-    final End writer = new End(this, false);
+    final End reader;
+    final End writer;
 
     private final byte[] ring = new byte[CAPACITY];
     private int head;
@@ -29,23 +29,34 @@ final class Pipe {
     private int readers = 1;
     private int writers = 1;
 
+    Pipe() {
+        this(false);
+    }
+
+    Pipe(boolean nonBlocking) {
+        reader = new End(this, true, nonBlocking);
+        writer = new End(this, false, nonBlocking);
+    }
+
     static final class End extends OpenFile {
         private final Pipe pipe;
         private final boolean reads;
+        private final boolean nonBlocking;
 
-        End(Pipe pipe, boolean reads) {
+        End(Pipe pipe, boolean reads, boolean nonBlocking) {
             this.pipe = pipe;
             this.reads = reads;
+            this.nonBlocking = nonBlocking;
         }
 
         @Override
         long read(long buffer, long count) {
-            return reads ? pipe.read(buffer, count) : -SystemCalls.EBADF;
+            return reads ? pipe.read(buffer, count, nonBlocking) : -SystemCalls.EBADF;
         }
 
         @Override
         long write(long buffer, long count) {
-            return reads ? -SystemCalls.EBADF : pipe.write(buffer, count);
+            return reads ? -SystemCalls.EBADF : pipe.write(buffer, count, nonBlocking);
         }
 
         @Override
@@ -98,7 +109,7 @@ final class Pipe {
         notifyAll();
     }
 
-    private long read(long buffer, long count) {
+    private long read(long buffer, long count, boolean nonBlocking) {
         if (count == 0) {
             return 0;
         }
@@ -107,6 +118,9 @@ final class Pipe {
             while (size == 0) {
                 if (writers == 0) {
                     return 0;
+                }
+                if (nonBlocking) {
+                    return -SystemCalls.EAGAIN;
                 }
                 if (!await()) {
                     return -SystemCalls.EINTR;
@@ -124,7 +138,7 @@ final class Pipe {
         return SystemCalls.putBytes(buffer, chunk, 0, chunk.length) ? chunk.length : -SystemCalls.EFAULT;
     }
 
-    private long write(long buffer, long count) {
+    private long write(long buffer, long count, boolean nonBlocking) {
         byte[] chunk = new byte[(int) Math.min(count, ATOMIC_WRITE)];
         for (long done = 0; done < count; done += chunk.length) {
             int n = (int) Math.min(chunk.length, count - done);
@@ -142,6 +156,9 @@ final class Pipe {
                     }
                     int room = CAPACITY - size;
                     if (room == 0 || count <= ATOMIC_WRITE && room < n) {
+                        if (nonBlocking) {
+                            return done + at > 0 ? done + at : -SystemCalls.EAGAIN;
+                        }
                         if (!await()) {
                             return done + at > 0 ? done + at : -SystemCalls.EINTR;
                         }

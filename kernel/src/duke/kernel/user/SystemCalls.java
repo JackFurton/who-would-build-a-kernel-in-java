@@ -138,6 +138,7 @@ public final class SystemCalls {
     public static final int O_EXCL = 0x80;
     public static final int O_TRUNC = 0x200;
     public static final int O_APPEND = 0x400;
+    public static final int O_NONBLOCK = 04000;
     public static final int O_DIRECTORY = 0x10000;
     public static final int O_CLOEXEC = 0x80000;
     public static final int F_DUPFD = 0;
@@ -960,16 +961,17 @@ public final class SystemCalls {
         return 0;
     }
 
-    /** O_CLOEXEC only: there's no O_NONBLOCK yet, and a caller asking for it can't do without. */
+    /** O_CLOEXEC and O_NONBLOCK. */
     private static long pipe(long fds, long flags) {
-        if ((flags & ~(long) O_CLOEXEC) != 0) {
+        if ((flags & ~(long) (O_CLOEXEC | O_NONBLOCK)) != 0) {
             return -EINVAL;
         }
         if (!userWritable(fds, 8)) {
             return -EFAULT;
         }
-        boolean cloexec = flags != 0;
-        Pipe pipe = new Pipe();
+        boolean cloexec = (flags & O_CLOEXEC) != 0;
+        boolean nonBlocking = (flags & O_NONBLOCK) != 0;
+        Pipe pipe = new Pipe(nonBlocking);
         FileTable table = files();
         int read = table.add(pipe.reader, cloexec, O_RDONLY);
         int write = read < 0 ? read : table.add(pipe.writer, cloexec, O_WRONLY);
