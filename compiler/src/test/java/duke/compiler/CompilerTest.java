@@ -680,6 +680,366 @@ class CompilerTest {
         assertTrue(image.isDefined("duke/test/Entry.spillAluAndCmp(III)I"));
     }
 
+    @Test
+    void ssaStrengthReductionAndAlgebraicIdentities() throws IOException {
+        Path classes = compile("""
+                package duke.test;
+                public final class Entry {
+                    static int calls;
+                    static int sideEffect() {
+                        calls++;
+                        return calls;
+                    }
+                    static long sideEffectLong() {
+                        calls++;
+                        return calls;
+                    }
+
+                    // Power-of-2 multiplication in both operand orders (int & long).
+                    static int imulPow2Rhs(int x) { return x * 8; }
+                    static int imulPow2Lhs(int x) { return 8 * x; }
+                    static int imulPow2Two(int x) { return x * 2; }
+                    static int imulPow2Max(int x) { return (1 << 30) * x; }
+                    static long lmulPow2Rhs(long x) { return x * 8L; }
+                    static long lmulPow2Lhs(long x) { return 8L * x; }
+                    static long lmulPow2Two(long x) { return x * 2L; }
+                    static long lmulPow2Max(long x) { return (1L << 62) * x; }
+
+                    // Non-positive-power-of-2 multipliers must remain IMUL/LMUL.
+                    static int imulMinValue(int x) { return x * Integer.MIN_VALUE; }
+                    static int imulNegTwo(int x) { return -2 * x; }
+                    static int imulThree(int x) { return x * 3; }
+                    static long lmulMinValue(long x) { return x * Long.MIN_VALUE; }
+                    static long lmulNegTwo(long x) { return -2L * x; }
+                    static long lmulThree(long x) { return x * 3L; }
+
+                    // Multiply by 0 and -1 in both operand orders.
+                    static int imulZeroRhs(int x) { return x * 0; }
+                    static int imulZeroLhs(int x) { return 0 * x; }
+                    static int imulNegOneRhs(int x) { return x * -1; }
+                    static int imulNegOneLhs(int x) { return -1 * x; }
+                    static long lmulZeroRhs(long x) { return x * 0L; }
+                    static long lmulZeroLhs(long x) { return 0L * x; }
+                    static long lmulNegOneRhs(long x) { return x * -1L; }
+                    static long lmulNegOneLhs(long x) { return -1L * x; }
+
+                    // Self-cancelling and bitwise identities (int & long).
+                    static int isubSelf(int x) { return x - x; }
+                    static long lsubSelf(long x) { return x - x; }
+                    static int ixorSelf(int x) { return x ^ x; }
+                    static long lxorSelf(long x) { return x ^ x; }
+                    static int iandZeroRhs(int x) { return x & 0; }
+                    static int iandZeroLhs(int x) { return 0 & x; }
+                    static int iandAllOnesRhs(int x) { return x & -1; }
+                    static int iandAllOnesLhs(int x) { return -1 & x; }
+                    static int iandSelf(int x) { return x & x; }
+                    static long landZeroRhs(long x) { return x & 0L; }
+                    static long landZeroLhs(long x) { return 0L & x; }
+                    static long landAllOnesRhs(long x) { return x & -1L; }
+                    static long landAllOnesLhs(long x) { return -1L & x; }
+                    static long landSelf(long x) { return x & x; }
+                    static int iorAllOnesRhs(int x) { return x | -1; }
+                    static int iorAllOnesLhs(int x) { return -1 | x; }
+                    static int iorSelf(int x) { return x | x; }
+                    static long lorAllOnesRhs(long x) { return x | -1L; }
+                    static long lorAllOnesLhs(long x) { return -1L | x; }
+                    static long lorSelf(long x) { return x | x; }
+
+                    // Shared constant must not be mutated when strength-reducing IMUL.
+                    static int sharedConst(int x, int y) { return (x * 8) + (y + 8); }
+
+                    // Side effects must survive when the algebraic result ignores the operand.
+                    static int sideEffectMulZero() { return sideEffect() * 0; }
+                    static int sideEffectAndZero() { return sideEffect() & 0; }
+                    static int sideEffectOrAllOnes() { return sideEffect() | -1; }
+                    static int sideEffectSubSelf() { int t = sideEffect(); return t - t; }
+                    static long sideEffectXorSelfLong() { long t = sideEffectLong(); return t ^ t; }
+
+                    // Branch interaction with simplified IAND/LAND.
+                    static int branchAndZero(int x) { return (x & 0) != 0 ? 1 : 2; }
+                    static int branchAndAllOnes(int x) { return (x & -1) != 0 ? 1 : 2; }
+                    static int branchAndSelfLong(long x) { return (x & x) != 0L ? 1 : 2; }
+
+                    // Two's-complement constant folding edge cases (0, -1, negatives, MIN_VALUE).
+                    static int foldIntMinNegOne() { return Integer.MIN_VALUE * -1; }
+                    static int foldIntMinTwo() { return Integer.MIN_VALUE * 2; }
+                    static int foldIntMinZero() { return Integer.MIN_VALUE * 0; }
+                    static int foldNegMulPow2() { return -7 * 8; }
+                    static long foldLongMinNegOne() { return Long.MIN_VALUE * -1L; }
+                    static long foldLongMinTwo() { return Long.MIN_VALUE * 2L; }
+                    static long foldLongMinZero() { return Long.MIN_VALUE * 0L; }
+                    static long foldNegLongMulPow2() { return -7L * 8L; }
+
+                    // Signed div/rem by powers of 2 MUST NOT be strength-reduced.
+                    static int idivPow2(int x) { return x / 2; }
+                    static int iremPow2(int x) { return x % 4; }
+                    static long ldivPow2(long x) { return x / 8L; }
+                    static long lremPow2(long x) { return x % 16L; }
+
+                    public static void main() {
+                        int x = -7;
+                        long lx = -7L;
+                        imulPow2Rhs(x);
+                        imulPow2Lhs(x);
+                        imulPow2Two(x);
+                        imulPow2Max(x);
+                        lmulPow2Rhs(lx);
+                        lmulPow2Lhs(lx);
+                        lmulPow2Two(lx);
+                        lmulPow2Max(lx);
+                        imulMinValue(x);
+                        imulNegTwo(x);
+                        imulThree(x);
+                        lmulMinValue(lx);
+                        lmulNegTwo(lx);
+                        lmulThree(lx);
+                        imulZeroRhs(x);
+                        imulZeroLhs(x);
+                        imulNegOneRhs(x);
+                        imulNegOneLhs(x);
+                        lmulZeroRhs(lx);
+                        lmulZeroLhs(lx);
+                        lmulNegOneRhs(lx);
+                        lmulNegOneLhs(lx);
+                        isubSelf(x);
+                        lsubSelf(lx);
+                        ixorSelf(x);
+                        lxorSelf(lx);
+                        iandZeroRhs(x);
+                        iandZeroLhs(x);
+                        iandAllOnesRhs(x);
+                        iandAllOnesLhs(x);
+                        iandSelf(x);
+                        landZeroRhs(lx);
+                        landZeroLhs(lx);
+                        landAllOnesRhs(lx);
+                        landAllOnesLhs(lx);
+                        landSelf(lx);
+                        iorAllOnesRhs(x);
+                        iorAllOnesLhs(x);
+                        iorSelf(x);
+                        lorAllOnesRhs(lx);
+                        lorAllOnesLhs(lx);
+                        lorSelf(lx);
+                        sharedConst(x, 3);
+                        sideEffectMulZero();
+                        sideEffectAndZero();
+                        sideEffectOrAllOnes();
+                        sideEffectSubSelf();
+                        sideEffectXorSelfLong();
+                        branchAndZero(x);
+                        branchAndAllOnes(x);
+                        branchAndSelfLong(lx);
+                        foldIntMinNegOne();
+                        foldIntMinTwo();
+                        foldIntMinZero();
+                        foldNegMulPow2();
+                        foldLongMinNegOne();
+                        foldLongMinTwo();
+                        foldLongMinZero();
+                        foldNegLongMulPow2();
+                        idivPow2(x);
+                        iremPow2(x);
+                        ldivPow2(lx);
+                        lremPow2(lx);
+                    }
+                }
+                """);
+        ClassPool pool = ClassPool.load(classes);
+        Compiler compiler = new Compiler(pool);
+
+        // Positive power-of-2 multiplications become ISHL/LSHL with an INT shift constant.
+        for (Object[] c : new Object[][] {
+                {"imulPow2Rhs", "(I)I", SsaIr.Op.ISHL, 3},
+                {"imulPow2Lhs", "(I)I", SsaIr.Op.ISHL, 3},
+                {"imulPow2Two", "(I)I", SsaIr.Op.ISHL, 1},
+                {"imulPow2Max", "(I)I", SsaIr.Op.ISHL, 30},
+                {"lmulPow2Rhs", "(J)J", SsaIr.Op.LSHL, 3},
+                {"lmulPow2Lhs", "(J)J", SsaIr.Op.LSHL, 3},
+                {"lmulPow2Two", "(J)J", SsaIr.Op.LSHL, 1},
+                {"lmulPow2Max", "(J)J", SsaIr.Op.LSHL, 62},
+        }) {
+            SsaIr.Function fn = optimizeSsa(compiler, pool, (String) c[0], (String) c[1]);
+            SsaIr.Op expectedOp = (SsaIr.Op) c[2];
+            int expectedShift = (int) c[3];
+            assertFalse(hasOp(fn, SsaIr.Op.IMUL) || hasOp(fn, SsaIr.Op.LMUL), c[0] + " should not keep multiply");
+            SsaIr.Insn shift = findOp(fn, expectedOp);
+            assertEquals(fn.params.get(0), shift.args[0], c[0] + " shift lhs");
+            assertEquals(SsaIr.Type.INT, shift.args[1].type, c[0] + " shift count must be Type.INT");
+            assertTrue(shift.args[1].isConstInt(), c[0] + " shift count must be CONST_INT");
+            assertEquals(expectedShift, shift.args[1].constInt(), c[0] + " shift count");
+        }
+
+        // Negative, MIN_VALUE, and non-power-of-2 multipliers stay IMUL/LMUL.
+        for (Object[] c : new Object[][] {
+                {"imulMinValue", "(I)I", SsaIr.Op.IMUL},
+                {"imulNegTwo", "(I)I", SsaIr.Op.IMUL},
+                {"imulThree", "(I)I", SsaIr.Op.IMUL},
+                {"lmulMinValue", "(J)J", SsaIr.Op.LMUL},
+                {"lmulNegTwo", "(J)J", SsaIr.Op.LMUL},
+                {"lmulThree", "(J)J", SsaIr.Op.LMUL},
+        }) {
+            SsaIr.Function fn = optimizeSsa(compiler, pool, (String) c[0], (String) c[1]);
+            assertTrue(hasOp(fn, (SsaIr.Op) c[2]), c[0] + " must keep " + c[2]);
+            assertFalse(hasOp(fn, SsaIr.Op.ISHL) || hasOp(fn, SsaIr.Op.LSHL), c[0] + " must not become a shift");
+        }
+
+        // x * -1 and -1 * x become INEG / LNEG.
+        for (Object[] c : new Object[][] {
+                {"imulNegOneRhs", "(I)I", SsaIr.Op.INEG},
+                {"imulNegOneLhs", "(I)I", SsaIr.Op.INEG},
+                {"lmulNegOneRhs", "(J)J", SsaIr.Op.LNEG},
+                {"lmulNegOneLhs", "(J)J", SsaIr.Op.LNEG},
+        }) {
+            SsaIr.Function fn = optimizeSsa(compiler, pool, (String) c[0], (String) c[1]);
+            assertFalse(hasOp(fn, SsaIr.Op.IMUL) || hasOp(fn, SsaIr.Op.LMUL), c[0] + " should not keep multiply");
+            SsaIr.Insn neg = findOp(fn, (SsaIr.Op) c[2]);
+            assertEquals(fn.params.get(0), neg.args[0], c[0] + " neg operand");
+        }
+
+        // Identities returning constant int.
+        for (Object[] c : new Object[][] {
+                {"imulZeroRhs", "(I)I", 0},
+                {"imulZeroLhs", "(I)I", 0},
+                {"isubSelf", "(I)I", 0},
+                {"ixorSelf", "(I)I", 0},
+                {"iandZeroRhs", "(I)I", 0},
+                {"iandZeroLhs", "(I)I", 0},
+                {"iorAllOnesRhs", "(I)I", -1},
+                {"iorAllOnesLhs", "(I)I", -1},
+                {"foldIntMinNegOne", "()I", Integer.MIN_VALUE},
+                {"foldIntMinTwo", "()I", 0},
+                {"foldIntMinZero", "()I", 0},
+                {"foldNegMulPow2", "()I", -56},
+        }) {
+            SsaIr.Function fn = optimizeSsa(compiler, pool, (String) c[0], (String) c[1]);
+            SsaIr.Value ret = findOp(fn, SsaIr.Op.RETURN).args[0];
+            assertTrue(ret.isConstInt(), c[0] + " should return CONST_INT");
+            assertEquals((int) c[2], ret.constInt(), (String) c[0]);
+        }
+
+        // Identities returning constant long.
+        for (Object[] c : new Object[][] {
+                {"lmulZeroRhs", "(J)J", 0L},
+                {"lmulZeroLhs", "(J)J", 0L},
+                {"lsubSelf", "(J)J", 0L},
+                {"lxorSelf", "(J)J", 0L},
+                {"landZeroRhs", "(J)J", 0L},
+                {"landZeroLhs", "(J)J", 0L},
+                {"lorAllOnesRhs", "(J)J", -1L},
+                {"lorAllOnesLhs", "(J)J", -1L},
+                {"foldLongMinNegOne", "()J", Long.MIN_VALUE},
+                {"foldLongMinTwo", "()J", 0L},
+                {"foldLongMinZero", "()J", 0L},
+                {"foldNegLongMulPow2", "()J", -56L},
+        }) {
+            SsaIr.Function fn = optimizeSsa(compiler, pool, (String) c[0], (String) c[1]);
+            SsaIr.Value ret = findOp(fn, SsaIr.Op.RETURN).args[0];
+            assertTrue(ret.isConstLong(), c[0] + " should return CONST_LONG");
+            assertEquals((long) c[2], ret.constLong(), (String) c[0]);
+        }
+
+        // Identities returning parameter x unchanged.
+        for (Object[] c : new Object[][] {
+                {"iandAllOnesRhs", "(I)I"},
+                {"iandAllOnesLhs", "(I)I"},
+                {"iandSelf", "(I)I"},
+                {"landAllOnesRhs", "(J)J"},
+                {"landAllOnesLhs", "(J)J"},
+                {"landSelf", "(J)J"},
+                {"iorSelf", "(I)I"},
+                {"lorSelf", "(J)J"},
+        }) {
+            SsaIr.Function fn = optimizeSsa(compiler, pool, (String) c[0], (String) c[1]);
+            SsaIr.Value ret = findOp(fn, SsaIr.Op.RETURN).args[0];
+            assertEquals(fn.params.get(0), ret, c[0] + " should return x directly");
+        }
+
+        // Shared constant operand is not clobbered by IMUL -> ISHL rewrite.
+        SsaIr.Function shared = optimizeSsa(compiler, pool, "sharedConst", "(II)I");
+        SsaIr.Insn shl = findOp(shared, SsaIr.Op.ISHL);
+        assertEquals(3, shl.args[1].constInt());
+        SsaIr.Insn add = findOp(shared, SsaIr.Op.IADD);
+        assertTrue((add.args[0].isConstInt() && add.args[0].constInt() == 8)
+                || (add.args[1].isConstInt() && add.args[1].constInt() == 8),
+                "sharedConst must still add 8");
+
+        // Side-effecting operands remain live even when the op folds to a constant.
+        for (Object[] c : new Object[][] {
+                {"sideEffectMulZero", "()I", 0},
+                {"sideEffectAndZero", "()I", 0},
+                {"sideEffectOrAllOnes", "()I", -1},
+                {"sideEffectSubSelf", "()I", 0},
+        }) {
+            SsaIr.Function fn = optimizeSsa(compiler, pool, (String) c[0], (String) c[1]);
+            assertTrue(hasOp(fn, SsaIr.Op.CALL_STATIC), c[0] + " must keep call side effect");
+            SsaIr.Value ret = findOp(fn, SsaIr.Op.RETURN).args[0];
+            assertTrue(ret.isConstInt() && ret.constInt() == (int) c[2], (String) c[0]);
+        }
+        SsaIr.Function seLong = optimizeSsa(compiler, pool, "sideEffectXorSelfLong", "()J");
+        assertTrue(hasOp(seLong, SsaIr.Op.CALL_STATIC), "sideEffectXorSelfLong must keep call side effect");
+        SsaIr.Value seLongRet = findOp(seLong, SsaIr.Op.RETURN).args[0];
+        assertTrue(seLongRet.isConstLong() && seLongRet.constLong() == 0L);
+
+        // Simplified IAND/LAND in branches must not fuse into IF_TEST.
+        for (Object[] c : new Object[][] {
+                {"branchAndZero", "(I)I"},
+                {"branchAndAllOnes", "(I)I"},
+                {"branchAndSelfLong", "(J)I"},
+        }) {
+            SsaIr.Function fn = optimizeSsa(compiler, pool, (String) c[0], (String) c[1]);
+            assertFalse(hasOp(fn, SsaIr.Op.IAND) || hasOp(fn, SsaIr.Op.LAND), c[0] + " should eliminate AND");
+            assertFalse(hasOp(fn, SsaIr.Op.IF_TEST), c[0] + " should not fuse simplified AND into IF_TEST");
+        }
+
+        // Signed IDIV/IREM/LDIV/LREM by powers of 2 must NOT be rewritten.
+        for (Object[] c : new Object[][] {
+                {"idivPow2", "(I)I", SsaIr.Op.IDIV},
+                {"iremPow2", "(I)I", SsaIr.Op.IREM},
+                {"ldivPow2", "(J)J", SsaIr.Op.LDIV},
+                {"lremPow2", "(J)J", SsaIr.Op.LREM},
+        }) {
+            SsaIr.Function fn = optimizeSsa(compiler, pool, (String) c[0], (String) c[1]);
+            assertTrue(hasOp(fn, (SsaIr.Op) c[2]), c[0] + " must keep " + c[2]);
+            assertFalse(hasOp(fn, SsaIr.Op.ISHR) || hasOp(fn, SsaIr.Op.LSHR)
+                    || hasOp(fn, SsaIr.Op.IAND) || hasOp(fn, SsaIr.Op.LAND),
+                    c[0] + " must not rewrite signed div/rem to shift or mask");
+        }
+
+        // Full end-to-end compilation must succeed cleanly (small leaf helpers inline into main).
+        Image image = compiler.compile("duke/test/Entry", "main");
+        assertTrue(image.isDefined("duke/test/Entry.main()V"));
+    }
+
+    private static SsaIr.Function optimizeSsa(Compiler compiler, ClassPool pool, String name, String desc) {
+        ClassPool.ResolvedMethod m = pool.resolveMethod("duke/test/Entry", name, desc);
+        SsaIr.Function fn = SsaBuilder.build(compiler, m);
+        SsaOptimize.run(fn);
+        return fn;
+    }
+
+    private static boolean hasOp(SsaIr.Function fn, SsaIr.Op op) {
+        for (SsaIr.Block b : fn.blocks) {
+            for (SsaIr.Insn ins : b.insns) {
+                if (ins.op == op) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static SsaIr.Insn findOp(SsaIr.Function fn, SsaIr.Op op) {
+        for (SsaIr.Block b : fn.blocks) {
+            for (SsaIr.Insn ins : b.insns) {
+                if (ins.op == op) {
+                    return ins;
+                }
+            }
+        }
+        throw new AssertionError("op not found: " + op);
+    }
+
     /** Compiles the kernel sources plus {@code extra} (each a full compilation unit in package duke.test). */
     private Path compile(String... extra) throws IOException {
         Path out = tmp.resolve("classes");

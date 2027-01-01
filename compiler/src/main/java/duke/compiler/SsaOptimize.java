@@ -1528,7 +1528,8 @@ final class SsaOptimize {
         Map<Value, Value> replacements = new HashMap<>();
         boolean changed = false;
         for (Block b : fn.blocks) {
-            for (Insn ins : b.insns) {
+            for (int i = 0; i < b.insns.size(); i++) {
+                Insn ins = b.insns.get(i);
                 // Propagate COPYs only when both sides share the same GC kind and register class;
                 // cross-class bit casts (doubleToRawLongBits / longBitsToDouble / floatToRawIntBits /
                 // intBitsToFloat) must remain explicit transfers between GPR and XMM.
@@ -1547,6 +1548,7 @@ final class SsaOptimize {
                 }
                 // Fuse single-use (a & b) ==/!= 0 into IF_TEST so codegen emits a single test instruction.
                 if (ins.op == Op.IF_ZERO && (ins.cond == Cond.E || ins.cond == Cond.NE)
+                        && !replacements.containsKey(ins.args[0])
                         && ins.args[0].def != null && ins.args[0].def.op == Op.IAND
                         && uses[ins.args[0].id] == 1) {
                     Insn and = ins.args[0].def;
@@ -1558,7 +1560,7 @@ final class SsaOptimize {
                 if (ins.op == Op.IF_CMP && ins.args[0].type == Type.INT
                         && (ins.cond == Cond.E || ins.cond == Cond.NE)) {
                     Insn and = singleUseAndComparedToZero(ins.args[0], ins.args[1], Op.IAND, uses);
-                    if (and != null) {
+                    if (and != null && !replacements.containsKey(and.result)) {
                         ins.op = Op.IF_TEST;
                         ins.args = new Value[] {and.args[0], and.args[1]};
                         changed = true;
@@ -1567,7 +1569,7 @@ final class SsaOptimize {
                 }
                 if (ins.op == Op.IF_LONG_CMP && (ins.cond == Cond.E || ins.cond == Cond.NE)) {
                     Insn and = singleUseAndComparedToZero(ins.args[0], ins.args[1], Op.LAND, uses);
-                    if (and != null) {
+                    if (and != null && !replacements.containsKey(and.result)) {
                         ins.op = Op.IF_TEST;
                         ins.args = new Value[] {and.args[0], and.args[1]};
                         changed = true;
@@ -1580,8 +1582,11 @@ final class SsaOptimize {
                     replacements.put(ins.result, simplified);
                     continue;
                 }
-                if (foldInPlace(ins)) {
+                if (foldInPlace(fn, b, i, ins)) {
                     changed = true;
+                    if (b.insns.get(i) != ins) {
+                        i++;
+                    }
                 }
             }
         }
@@ -1594,26 +1599,53 @@ final class SsaOptimize {
 
     private static Value simplify(Insn ins) {
         return switch (ins.op) {
-            case IADD, IOR, IXOR -> ins.args[1].isConstInt() && ins.args[1].constInt() == 0 ? ins.args[0]
-                    : ins.args[0].isConstInt() && ins.args[0].constInt() == 0 ? ins.args[1] : null;
-            case ISUB -> ins.args[1].isConstInt() && ins.args[1].constInt() == 0 ? ins.args[0] : null;
-            case IMUL -> ins.args[1].isConstInt() && ins.args[1].constInt() == 1 ? ins.args[0]
-                    : ins.args[0].isConstInt() && ins.args[0].constInt() == 1 ? ins.args[1] : null;
+            case IADD, IXOR -> isConstInt(ins.args[1], 0) ? ins.args[0]
+                    : isConstInt(ins.args[0], 0) ? ins.args[1] : null;
+            case ISUB -> isConstInt(ins.args[1], 0) ? ins.args[0] : null;
+            case IMUL -> isConstInt(ins.args[1], 1) ? ins.args[0]
+                    : isConstInt(ins.args[0], 1) ? ins.args[1]
+                    : isConstInt(ins.args[1], 0) ? ins.args[1]
+                    : isConstInt(ins.args[0], 0) ? ins.args[0] : null;
+            case IAND -> isConstInt(ins.args[1], -1) || ins.args[0] == ins.args[1] ? ins.args[0]
+                    : isConstInt(ins.args[0], -1) ? ins.args[1]
+                    : isConstInt(ins.args[1], 0) ? ins.args[1]
+                    : isConstInt(ins.args[0], 0) ? ins.args[0] : null;
+            case IOR -> isConstInt(ins.args[1], 0) || ins.args[0] == ins.args[1] ? ins.args[0]
+                    : isConstInt(ins.args[0], 0) ? ins.args[1]
+                    : isConstInt(ins.args[1], -1) ? ins.args[1]
+                    : isConstInt(ins.args[0], -1) ? ins.args[0] : null;
             case ISHL, ISHR, IUSHR -> ins.args[1].isConstInt() && (ins.args[1].constInt() & 31) == 0 ? ins.args[0] : null;
-            case LADD, LOR, LXOR -> ins.args[1].isConstLong() && ins.args[1].constLong() == 0L ? ins.args[0]
-                    : ins.args[0].isConstLong() && ins.args[0].constLong() == 0L ? ins.args[1] : null;
-            case LSUB -> ins.args[1].isConstLong() && ins.args[1].constLong() == 0L ? ins.args[0] : null;
-            case LMUL -> ins.args[1].isConstLong() && ins.args[1].constLong() == 1L ? ins.args[0]
-                    : ins.args[0].isConstLong() && ins.args[0].constLong() == 1L ? ins.args[1] : null;
+            case LADD, LXOR -> isConstLong(ins.args[1], 0L) ? ins.args[0]
+                    : isConstLong(ins.args[0], 0L) ? ins.args[1] : null;
+            case LSUB -> isConstLong(ins.args[1], 0L) ? ins.args[0] : null;
+            case LMUL -> isConstLong(ins.args[1], 1L) ? ins.args[0]
+                    : isConstLong(ins.args[0], 1L) ? ins.args[1]
+                    : isConstLong(ins.args[1], 0L) ? ins.args[1]
+                    : isConstLong(ins.args[0], 0L) ? ins.args[0] : null;
+            case LAND -> isConstLong(ins.args[1], -1L) || ins.args[0] == ins.args[1] ? ins.args[0]
+                    : isConstLong(ins.args[0], -1L) ? ins.args[1]
+                    : isConstLong(ins.args[1], 0L) ? ins.args[1]
+                    : isConstLong(ins.args[0], 0L) ? ins.args[0] : null;
+            case LOR -> isConstLong(ins.args[1], 0L) || ins.args[0] == ins.args[1] ? ins.args[0]
+                    : isConstLong(ins.args[0], 0L) ? ins.args[1]
+                    : isConstLong(ins.args[1], -1L) ? ins.args[1]
+                    : isConstLong(ins.args[0], -1L) ? ins.args[0] : null;
             case LSHL, LSHR, LUSHR -> ins.args[1].isConstInt() && (ins.args[1].constInt() & 63) == 0 ? ins.args[0] : null;
             default -> null;
         };
     }
 
-    private static boolean foldInPlace(Insn ins) {
+    private static boolean foldInPlace(Function fn, Block block, int index, Insn ins) {
         switch (ins.op) {
             case IADD, ISUB, IMUL, IAND, IOR, IXOR, ISHL, ISHR, IUSHR, IDIV, IREM -> {
                 if (!ins.args[0].isConstInt() || !ins.args[1].isConstInt()) {
+                    if ((ins.op == Op.ISUB || ins.op == Op.IXOR) && ins.args[0] == ins.args[1]) {
+                        makeConstInt(ins, 0);
+                        return true;
+                    }
+                    if (ins.op == Op.IMUL) {
+                        return strengthReduceIntMul(fn, block, index, ins);
+                    }
                     return false;
                 }
                 int a = ins.args[0].constInt();
@@ -1647,6 +1679,13 @@ final class SsaOptimize {
             }
             case LADD, LSUB, LMUL, LAND, LOR, LXOR, LDIV, LREM -> {
                 if (!ins.args[0].isConstLong() || !ins.args[1].isConstLong()) {
+                    if ((ins.op == Op.LSUB || ins.op == Op.LXOR) && ins.args[0] == ins.args[1]) {
+                        makeConstLong(ins, 0L);
+                        return true;
+                    }
+                    if (ins.op == Op.LMUL) {
+                        return strengthReduceLongMul(fn, block, index, ins);
+                    }
                     return false;
                 }
                 long a = ins.args[0].constLong();
@@ -1736,6 +1775,80 @@ final class SsaOptimize {
                 return false;
             }
         }
+    }
+
+    private static boolean strengthReduceIntMul(Function fn, Block block, int index, Insn ins) {
+        Value a = ins.args[0];
+        Value b = ins.args[1];
+        if (isConstInt(b, -1)) {
+            ins.op = Op.INEG;
+            ins.args = new Value[] {a};
+            return true;
+        }
+        if (isConstInt(a, -1)) {
+            ins.op = Op.INEG;
+            ins.args = new Value[] {b};
+            return true;
+        }
+        if (b.isConstInt() && isPosPow2(b.constInt())) {
+            rewriteMulToShift(fn, block, index, ins, a, Op.ISHL, Integer.numberOfTrailingZeros(b.constInt()));
+            return true;
+        }
+        if (a.isConstInt() && isPosPow2(a.constInt())) {
+            rewriteMulToShift(fn, block, index, ins, b, Op.ISHL, Integer.numberOfTrailingZeros(a.constInt()));
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean strengthReduceLongMul(Function fn, Block block, int index, Insn ins) {
+        Value a = ins.args[0];
+        Value b = ins.args[1];
+        if (isConstLong(b, -1L)) {
+            ins.op = Op.LNEG;
+            ins.args = new Value[] {a};
+            return true;
+        }
+        if (isConstLong(a, -1L)) {
+            ins.op = Op.LNEG;
+            ins.args = new Value[] {b};
+            return true;
+        }
+        if (b.isConstLong() && isPosPow2(b.constLong())) {
+            rewriteMulToShift(fn, block, index, ins, a, Op.LSHL, Long.numberOfTrailingZeros(b.constLong()));
+            return true;
+        }
+        if (a.isConstLong() && isPosPow2(a.constLong())) {
+            rewriteMulToShift(fn, block, index, ins, b, Op.LSHL, Long.numberOfTrailingZeros(a.constLong()));
+            return true;
+        }
+        return false;
+    }
+
+    private static void rewriteMulToShift(Function fn, Block block, int index, Insn ins,
+            Value lhs, Op shiftOp, int shift) {
+        Insn c = new Insn(Op.CONST_INT, new Value[0], ins.line);
+        c.imm = shift;
+        Value shiftVal = fn.newValue(Type.INT, c);
+        block.insns.add(index, c);
+        ins.op = shiftOp;
+        ins.args = new Value[] {lhs, shiftVal};
+    }
+
+    private static boolean isConstInt(Value v, int k) {
+        return v.isConstInt() && v.constInt() == k;
+    }
+
+    private static boolean isConstLong(Value v, long k) {
+        return v.isConstLong() && v.constLong() == k;
+    }
+
+    private static boolean isPosPow2(int c) {
+        return c > 0 && (c & (c - 1)) == 0;
+    }
+
+    private static boolean isPosPow2(long c) {
+        return c > 0L && (c & (c - 1L)) == 0L;
     }
 
     private static void makeConstInt(Insn ins, int value) {
