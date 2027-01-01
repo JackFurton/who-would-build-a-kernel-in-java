@@ -1,4 +1,7 @@
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
@@ -21,8 +24,8 @@ import java.util.regex.Pattern;
  * exited can't be asked; under -no-reboot QEMU logs a triple fault without the registers, and
  * -d int would have them but logs every timer interrupt too, so it says only what QEMU said.
  *
- * <p>{@code java tools/Postmortem.java MONITOR_SOCKET KERNEL_MAP QEMU_LOG}, or from a harness:
- * {@link #in}, {@link #qemuArguments} when starting QEMU, and {@link #report} before stopping it.
+ * <p>{@code java tools/Postmortem.java MONITOR_SOCKET|tcp:HOST:PORT KERNEL_MAP QEMU_LOG}, or from a harness:
+ * {@link #in}, {@link #qemuArguments}, {@link #openMonitor}, and {@link #report} before stopping QEMU.
  */
 final class Postmortem {
 
@@ -34,35 +37,107 @@ final class Postmortem {
     static final int CALLERS = 12;
 
     final Path monitor;
+    final InetSocketAddress tcpMonitor;
     final Path map;
     final Path qemuLog;
 
     Postmortem(Path monitor, Path map, Path qemuLog) {
+        this(monitor, null, map, qemuLog);
+    }
+
+    private Postmortem(Path monitor, InetSocketAddress tcpMonitor, Path map, Path qemuLog) {
         this.monitor = monitor;
+        this.tcpMonitor = tcpMonitor;
         this.map = map;
         this.qemuLog = qemuLog;
     }
 
-    /** The monitor socket goes in a fresh temporary directory: Unix socket paths max out at 108 bytes. */
+    /**
+     * Parses a monitor spec from the command line: either {@code tcp:host:port} or a Unix domain
+     * socket path.
+     */
+    static Postmortem of(String monitorSpec, Path map, Path qemuLog) {
+        InetSocketAddress tcp = parseTcpMonitor(monitorSpec);
+        return tcp != null
+                ? new Postmortem(null, tcp, map, qemuLog)
+                : new Postmortem(Path.of(monitorSpec), null, map, qemuLog);
+    }
+
+    /**
+     * On Unix, the monitor socket goes in a fresh temporary directory (socket paths max out at
+     * 108 bytes). On Windows, QEMU binds an ephemeral loopback TCP port instead.
+     */
     static Postmortem in(Path dir, Path map) throws IOException {
-        return new Postmortem(Files.createTempDirectory("duke").resolve("monitor.sock"), map, dir.resolve("qemu.log"));
+        if (Harness.WINDOWS) {
+            return new Postmortem(null, new InetSocketAddress("127.0.0.1", freePort()), map, dir.resolve("qemu.log"));
+        }
+        return new Postmortem(Files.createTempDirectory("duke").resolve("monitor.sock"), null, map, dir.resolve("qemu.log"));
+    }
+
+    private static int freePort() throws IOException {
+        try (ServerSocket probe = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            return probe.getLocalPort();
+        }
+    }
+
+    private static InetSocketAddress parseTcpMonitor(String spec) {
+        if (!spec.startsWith("tcp:")) {
+            return null;
+        }
+        String endpoint = spec.substring(4);
+        int sep = endpoint.lastIndexOf(':');
+        if (sep <= 0 || sep == endpoint.length() - 1) {
+            throw new IllegalArgumentException("invalid TCP monitor spec (expected tcp:host:port): " + spec);
+        }
+        String host = endpoint.substring(0, sep);
+        int port = Integer.parseInt(endpoint.substring(sep + 1));
+        if (port < 1 || port > 65535) {
+            throw new IllegalArgumentException("invalid TCP monitor port: " + spec);
+        }
+        return new InetSocketAddress(host, port);
+    }
+
+    /** Opens a connection to the QEMU monitor over TCP loopback or a Unix domain socket. */
+    SocketChannel openMonitor() throws IOException {
+        if (tcpMonitor != null) {
+            return SocketChannel.open(tcpMonitor);
+        }
+        SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX);
+        try {
+            channel.connect(UnixDomainSocketAddress.of(monitor));
+            return channel;
+        } catch (IOException | RuntimeException e) {
+            try {
+                channel.close();
+            } catch (IOException suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            throw e;
+        }
     }
 
     List<String> qemuArguments() {
-        return List.of("-monitor", "unix:" + monitor + ",server=on,wait=off",
+        String spec = tcpMonitor != null
+                ? "tcp:" + tcpMonitor.getHostString() + ":" + tcpMonitor.getPort()
+                : "unix:" + monitor;
+        return List.of("-monitor", spec + ",server=on,wait=off",
                 // QEMU's own account of guest errors and CPU resets, for boots that die rather than hang.
                 "-d", "guest_errors,cpu_reset,unimp", "-D", qemuLog.toString());
     }
 
     public static void main(String[] args) throws Exception {
-        System.out.print(new Postmortem(Path.of(args[0]), Path.of(args[1]), Path.of(args[2])).report());
+        if (args.length == 1 && args[0].equals("--free-port")) {
+            System.out.print(freePort());
+            return;
+        }
+        System.out.print(of(args[0], Path.of(args[1]), Path.of(args[2])).report());
     }
 
     String report() {
         StringBuilder out = new StringBuilder();
         try {
             Symbols symbols = Symbols.load(map);
-            if (Files.exists(monitor) && sample() != null) {
+            if ((tcpMonitor != null || Files.exists(monitor)) && sample() != null) {
                 out.append("postmortem: where each CPU was, ").append(SAMPLES).append(" samples a second apart:\n");
                 Map<Integer, List<String>> places = new TreeMap<>();
                 for (int i = 0; i < SAMPLES; i++) {
@@ -113,8 +188,7 @@ final class Postmortem {
 
     /** {@code info registers -a}, or null once QEMU has gone. Up to the prompt: under KVM each vCPU answers in its own time. */
     String sample() {
-        try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            channel.connect(UnixDomainSocketAddress.of(monitor));
+        try (SocketChannel channel = openMonitor()) {
             command(channel, "");
             return command(channel, "info registers -a");
         } catch (Exception e) {
@@ -128,8 +202,7 @@ final class Postmortem {
      */
     List<Long> callers(int cpu, long rbp, Symbols symbols) {
         List<Long> callers = new ArrayList<>();
-        try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            channel.connect(UnixDomainSocketAddress.of(monitor));
+        try (SocketChannel channel = openMonitor()) {
             command(channel, "");
             command(channel, "cpu " + cpu);
             for (int i = 0; i < CALLERS && rbp != 0 && (rbp & 7) == 0; i++) {

@@ -6,8 +6,6 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.StandardProtocolFamily;
-import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
@@ -20,9 +18,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Drives the real kernel's shell: boots it with the serial port on pipes and the QEMU monitor on
- * a Unix socket, types commands over serial and as PS/2 keystrokes (monitor "sendkey"), and checks
- * the replies. Covers IOAPIC routing, both interrupt handlers, the input ring and the shell.
+ * Drives the real kernel's shell: boots it with the serial port on pipes and the QEMU monitor (a
+ * Unix socket, or loopback TCP on Windows), types commands over serial and as PS/2 keystrokes
+ * (monitor "sendkey"), and checks the replies. Covers IOAPIC routing, both interrupt handlers, the
+ * input ring and the shell.
  *
  * <p>Run from the repository root with {@code make shell-test}.
  */
@@ -63,7 +62,6 @@ public class ShellTest {
             httpPort = probe.getLocalPort();
         }
         Postmortem postmortem = Postmortem.in(OUT, ESP.resolveSibling("kernel.map"));
-        Path monitor = postmortem.monitor;
         Path fat32 = OUT.resolve("fat32.img");
         FatImage.writeSample(fat32);
         List<String> command = new ArrayList<>(Harness.scriptCommand("tools/qemu.sh", ESP.toString(), "-serial", "stdio",
@@ -139,12 +137,12 @@ public class ShellTest {
             failures += check("serial down arrow restores draft", () -> type(serial,
                     "echo dra\u001b[A\u001b[Bft\n"), "\ndraft\n");
             failures += check("unknown command", () -> type(serial, "frobnicate\n"), "unknown command: frobnicate (try help)");
-            failures += check("ps/2 keyboard", () -> keys(monitor, "u p t i m e ret"), "up ");
-            failures += check("ps/2 shift", () -> keys(monitor, "e c h o spc shift-d u k e shift-1 ret"), "Duke!");
-            failures += check("ps/2 command history", () -> keys(monitor,
+            failures += check("ps/2 keyboard", () -> keys(postmortem, "u p t i m e ret"), "up ");
+            failures += check("ps/2 shift", () -> keys(postmortem, "e c h o spc shift-d u k e shift-1 ret"), "Duke!");
+            failures += check("ps/2 command history", () -> keys(postmortem,
                     "e c h o spc h i s t o r y spc 1 ret up ret"),
                     "history 1\nduke> echo history 1\nhistory 1");
-            failures += check("ps/2 history restores draft", () -> keys(monitor,
+            failures += check("ps/2 history restores draft", () -> keys(postmortem,
                     "e c h o spc d r a f t up down ret"), "\ndraft\n");
             failures += check("mem", () -> type(serial, "mem\n"), "frames: ");
             failures += check("threads", () -> type(serial, "threads\n"), "main: running");
@@ -262,7 +260,7 @@ public class ShellTest {
                     () -> type(serial, "echo abc\u0003"), "^C", "\nabc\n");
             failures += check("command after ctrl-c executes", () -> type(serial, "echo def\n"), "\ndef\n");
             failures += check("the prompt is back after ctrl-c", () -> type(serial, "echo prompt is back\n"), "\nprompt is back");
-            failures += check("ps/2 insert", () -> keys(monitor, "e c h o spc d u e left k ret"), "duke");
+            failures += check("ps/2 insert", () -> keys(postmortem, "e c h o spc d u e left k ret"), "duke");
             failures += check("javascript command", () -> type(serial, "hello\n"),
                     "hello from JavaScript running in the Duke kernel");
             failures += check("date starts with year 20", () -> type(serial, "date\n"), "\n20");
@@ -280,7 +278,7 @@ public class ShellTest {
             failures += check("help lists registered commands", () -> type(serial, "help\n"),
                     "also: hello, date, fib, meminfo, churn, catches, collections, sequence");
             failures += check("help lists reboot", () -> type(serial, "help\n"), "clear, panic, reboot");
-            failures += framebuffer(serial, monitor);
+            failures += framebuffer(serial, postmortem);
             failures += checkExit("reboot", () -> type(serial, "reboot\n"), qemu);
         } finally {
             stopQemu(qemu);
@@ -294,7 +292,7 @@ public class ShellTest {
      * Clears the screen, echoes XYZ (which lands on text row 1, under the prompt) and checks the
      * screendump pixel for pixel against the kernel's own font. The dump stays in build/shell-test.
      */
-    static int framebuffer(OutputStream serial, Path monitor) throws Exception {
+    static int framebuffer(OutputStream serial, Postmortem monitor) throws Exception {
         checks++;
         int from = output.length();
         type(serial, "clear\necho XYZ\n");
@@ -378,7 +376,7 @@ public class ShellTest {
         return 1;
     }
 
-    static byte[] screendump(Path monitor, Path ppm) throws Exception {
+    static byte[] screendump(Postmortem monitor, Path ppm) throws Exception {
         command(monitor, "screendump " + ppm);
         for (int i = 0; i < 100 && (!Files.exists(ppm) || Files.size(ppm) == 0); i++) {
             Thread.sleep(50);
@@ -398,9 +396,8 @@ public class ShellTest {
         }
     }
 
-    static void command(Path monitor, String line) throws Exception {
-        try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            channel.connect(UnixDomainSocketAddress.of(monitor));
+    static void command(Postmortem monitor, String line) throws Exception {
+        try (SocketChannel channel = monitor.openMonitor()) {
             channel.write(ByteBuffer.wrap((line + "\n").getBytes(StandardCharsets.US_ASCII)));
             Thread.sleep(300);
         }
@@ -558,9 +555,8 @@ public class ShellTest {
     }
 
     /** Sends each space-separated QEMU key name through the human monitor's sendkey. */
-    static void keys(Path monitor, String names) throws Exception {
-        try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            channel.connect(UnixDomainSocketAddress.of(monitor));
+    static void keys(Postmortem monitor, String names) throws Exception {
+        try (SocketChannel channel = monitor.openMonitor()) {
             for (String key : names.split(" ")) {
                 channel.write(ByteBuffer.wrap(("sendkey " + key + "\n").getBytes(StandardCharsets.US_ASCII)));
                 // Give each key's press and release time to reach the guest before the next.

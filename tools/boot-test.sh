@@ -6,14 +6,27 @@ set -euo pipefail
 esp=$1 log=$2 marker=$3 timeout=${4:-120}
 tools=$(dirname "$0")
 # Unix socket paths max out at 108 bytes, which a CI checkout path alone can come close to.
-monitor=$(mktemp -d)/monitor.sock
+# On Windows, use a loopback TCP monitor instead of a Unix domain socket.
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        monitor_dir=""
+        monitor_port=$(java "$tools/Postmortem.java" --free-port | tr -d '\r')
+        monitor="tcp:127.0.0.1:$monitor_port"
+        monitor_arg="$monitor"
+        ;;
+    *)
+        monitor_dir=$(mktemp -d)
+        monitor="$monitor_dir/monitor.sock"
+        monitor_arg="unix:$monitor"
+        ;;
+esac
 qemu_log=${log%.*}.qemu.log
 
 rm -f "$log" "$qemu_log"
-"$tools/qemu.sh" "$esp" -serial file:"$log" -monitor unix:"$monitor",server=on,wait=off \
+"$tools/qemu.sh" "$esp" -serial file:"$log" -monitor "$monitor_arg,server=on,wait=off" \
     -d guest_errors,cpu_reset,unimp -D "$qemu_log" &
 pid=$!
-trap 'kill $pid 2>/dev/null || true; rm -rf "$(dirname "$monitor")"' EXIT
+trap 'kill $pid 2>/dev/null || true; if [[ -n "$monitor_dir" ]]; then rm -rf "$monitor_dir"; fi' EXIT
 
 result=timeout
 for ((i = 0; i < timeout * 10; i++)); do
