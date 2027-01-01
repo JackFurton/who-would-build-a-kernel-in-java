@@ -10,8 +10,10 @@ import duke.compiler.image.ElfWriter;
 import duke.compiler.image.Image;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -678,6 +680,68 @@ class CompilerTest {
         assertTrue(image.isDefined("duke/test/Entry.licmTryCatchSafe([II)I"));
         assertTrue(image.isDefined("duke/test/Entry.bitTestMultiUse(II)I"));
         assertTrue(image.isDefined("duke/test/Entry.spillAluAndCmp(III)I"));
+    }
+
+    @Test
+    void dumpIrFiltersAndMatchesOutputBytes() throws IOException {
+        Path classes = compile("""
+                package duke.test;
+                public final class Entry {
+                    static int helper(int x) {
+                        int total = 0;
+                        for (int i = 0; i < x; i++) {
+                            total += i ^ x;
+                        }
+                        return total;
+                    }
+                    static int sumWithSpill(int n, int seed) {
+                        int acc = seed;
+                        for (int i = 0; i < n; i++) {
+                            acc += helper(i) + i;
+                        }
+                        return acc;
+                    }
+                    static int omittedMethod(int x) {
+                        return x * 3;
+                    }
+                    public static void main() {
+                        sumWithSpill(5, 1);
+                        omittedMethod(7);
+                    }
+                }
+                """);
+
+        Image.Linked baselineLinked = new Compiler(ClassPool.load(classes))
+                .compile("duke/test/Entry", "main")
+                .link(Compiler.KERNEL_BASE);
+        byte[] baselineElf = ElfWriter.write(baselineLinked, baselineLinked.address(Compiler.ENTRY_SYMBOL));
+
+        ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
+        PrintStream originalErr = System.err;
+        Image.Linked dumpedLinked;
+        try {
+            System.setErr(new PrintStream(errBytes, true, StandardCharsets.UTF_8));
+            Compiler compiler = new Compiler(ClassPool.load(classes));
+            compiler.dumpIr("sumWithSpill");
+            assertEquals("sumWithSpill", compiler.dumpIrFilter());
+            dumpedLinked = compiler.compile("duke/test/Entry", "main").link(Compiler.KERNEL_BASE);
+        } finally {
+            System.setErr(originalErr);
+        }
+        byte[] dumpedElf = ElfWriter.write(dumpedLinked, dumpedLinked.address(Compiler.ENTRY_SYMBOL));
+        String ir = errBytes.toString(StandardCharsets.UTF_8);
+
+        assertArrayEquals(baselineElf, dumpedElf, "--dump-ir must not change emitted binary");
+        assertTrue(ir.contains("=== SSA IR: duke/test/Entry.sumWithSpill(II)I"), ir);
+        assertTrue(ir.contains("frameSlots="), ir);
+        assertTrue(ir.contains("B0 (preds:"), ir);
+        assertTrue(ir.contains("= PHI ["), ir);
+        assertTrue(ir.contains("CALL_STATIC duke/test/Entry.helper(I)I"), ir);
+        assertTrue(ir.contains(" @ [rbp"), "expected spill location in IR:\n" + ir);
+        assertTrue(ir.contains(" @ R"), "expected register location in IR:\n" + ir);
+        assertFalse(ir.contains("omittedMethod"), "non-matching method must be omitted:\n" + ir);
+        assertFalse(ir.contains("Entry.main()V"), "non-matching method must be omitted:\n" + ir);
+        assertFalse(ir.contains("=== SSA IR: duke/test/Entry.helper"), "non-matching method must be omitted:\n" + ir);
     }
 
     /** Compiles the kernel sources plus {@code extra} (each a full compilation unit in package duke.test). */

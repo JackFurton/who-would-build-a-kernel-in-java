@@ -172,6 +172,7 @@ public final class Compiler {
     /** A static Linux executable for ring 3 rather than a kernel: no Limine, no privileged boot code. */
     private boolean user;
     private boolean ssa = true;
+    private String dumpIrFilter;
     private String userRuntimeInit;
     private String userRuntimeArguments;
     private String userRuntimeFinish;
@@ -232,6 +233,19 @@ public final class Compiler {
     /** Selects the original template code generator ({@link MethodCompiler}) instead of SSA. */
     public void templateMode() {
         ssa = false;
+    }
+
+    /**
+     * Prints register-allocated SSA IR to {@code System.err} for every method whose symbol contains
+     * {@code filter} as a substring. Passing {@code null} disables dumping.
+     */
+    public Compiler dumpIr(String filter) {
+        dumpIrFilter = filter;
+        return this;
+    }
+
+    String dumpIrFilter() {
+        return dumpIrFilter;
     }
 
     public Image compile(String entryClass, String entryMethod) {

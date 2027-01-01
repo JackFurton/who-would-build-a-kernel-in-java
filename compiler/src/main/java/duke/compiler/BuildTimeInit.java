@@ -20,7 +20,6 @@ import java.lang.classfile.instruction.ReturnInstruction;
 import java.lang.classfile.instruction.StackInstruction;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -204,7 +203,7 @@ final class BuildTimeInit {
 
     /** Keyed by identity: two equal-looking arrays are still two objects. */
     static Map<Arr, String> symbolsFor(Iterable<Map<String, Value>> classes) {
-        Map<Arr, String> symbols = new HashMap<>();
+        Map<Arr, String> symbols = new LinkedHashMap<>();
         for (Map<String, Value> statics : classes) {
             for (Value v : statics.values()) {
                 assign(v, symbols);
