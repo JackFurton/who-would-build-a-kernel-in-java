@@ -80,6 +80,8 @@ public final class SystemCalls {
     public static final int FCHDIR = 81;
     public static final int GETPPID = 110;
     public static final int RT_SIGPENDING = 127;
+    public static final int STATFS = 137;
+    public static final int FSTATFS = 138;
     public static final int ARCH_PRCTL = 158;
     public static final int GETTID = 186;
     public static final int TKILL = 200;
@@ -151,6 +153,10 @@ public final class SystemCalls {
     static final int AT_EMPTY_PATH = 0x1000;
     /** sizeof(struct stat) on x86-64. */
     public static final int STAT_BYTES = 144;
+    /** sizeof(struct statfs) on x86-64. */
+    public static final int STATFS_BYTES = 120;
+    /** Linux magic number for FAT/MSDOS filesystems. */
+    public static final int MSDOS_SUPER_MAGIC = 0x4d44;
     private static final int PATH_MAX = 4096;
     /** More argv or envp entries than this get E2BIG; they'd never fit the stack's top page anyway. */
     private static final int MAX_ARGS = 1024;
@@ -222,6 +228,10 @@ public final class SystemCalls {
             result = pipe(a0, number == PIPE2 ? a1 : 0);
         } else if (number == FSTAT) {
             result = fstat(a0, a1);
+        } else if (number == STATFS) {
+            result = statfs(a0, a1);
+        } else if (number == FSTATFS) {
+            result = fstatfs(a0, a1);
         } else if (number == STAT || number == LSTAT) {
             result = stat(AT_FDCWD, a0, a1, 0);
         } else if (number == NEWFSTATAT) {
@@ -1022,6 +1032,76 @@ public final class SystemCalls {
             return -EFAULT;
         }
         return putStat(buffer, file.mode(), file.size(), file.inode());
+    }
+
+    private static long fstatfs(long fd, long buffer) {
+        OpenFile file = files().get(fd);
+        if (file == null) {
+            return -EBADF;
+        }
+        if (!userWritable(buffer, STATFS_BYTES)) {
+            return -EFAULT;
+        }
+        if (!(file instanceof DiskFile)) {
+            return -EINVAL;
+        }
+        Fat fs = Fat.mounted();
+        if (fs == null) {
+            return -ENOENT;
+        }
+        return putStatfs(buffer, fs);
+    }
+
+    private static long statfs(long pathAddress, long buffer) {
+        String path = userString(pathAddress);
+        if (path == null) {
+            return -EFAULT;
+        }
+        if (path.isEmpty()) {
+            return -ENOENT;
+        }
+        if (path.length() >= PATH_MAX) {
+            return -ENAMETOOLONG;
+        }
+        path = resolve(AT_FDCWD, path);
+        if (!userWritable(buffer, STATFS_BYTES)) {
+            return -EFAULT;
+        }
+        Fat fs = Fat.mounted();
+        if (fs == null) {
+            return -ENOENT;
+        }
+        Fat.Entry entry;
+        try {
+            entry = fs.lookup(path);
+        } catch (IllegalArgumentException e) {
+            return missing(fs, path);
+        } catch (IllegalStateException e) {
+            return -EIO;
+        }
+        if (path.endsWith("/") && !entry.directory) {
+            return -ENOTDIR;
+        }
+        return putStatfs(buffer, fs);
+    }
+
+    /** Writes a 120-byte x86-64 struct statfs to user memory already checked writable. */
+    private static long putStatfs(long buffer, Fat fs) {
+        Fat.Stats stats;
+        try {
+            stats = fs.stats();
+        } catch (IllegalStateException e) {
+            return -EIO;
+        }
+        long[] statfs = new long[STATFS_BYTES / 8];
+        statfs[0] = MSDOS_SUPER_MAGIC;              // f_type
+        statfs[1] = stats.clusterSize();            // f_bsize
+        statfs[2] = stats.blocks();                 // f_blocks
+        statfs[3] = stats.free();                   // f_bfree
+        statfs[4] = stats.free();                   // f_bavail
+        statfs[8] = 255;                            // f_namelen
+        statfs[9] = stats.clusterSize();            // f_frsize
+        return putLongs(buffer, statfs) ? 0 : -EFAULT;
     }
 
     /** stat, lstat and newfstatat. There are no symlinks, so not following one changes nothing. */

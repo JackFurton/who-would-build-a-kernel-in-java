@@ -34,6 +34,9 @@ public final class Fat {
         }
     }
 
+    /** Filesystem geometry and free cluster count for statfs(2). */
+    public record Stats(long clusterSize, long blocks, long free) {}
+
     /** A write that needed more clusters or directory entries than the disk had free. */
     public static final class NoSpace extends IllegalStateException {
         NoSpace(String message) {
@@ -163,6 +166,11 @@ public final class Fat {
         return disk;
     }
 
+    /** Cluster size, total clusters and free clusters, counting the FAT once and caching the result. */
+    public synchronized Stats stats() {
+        return new Stats((long) sectorsPerCluster * SECTOR, clusters, freeClusters());
+    }
+
     /**
      * A number for stat's st_ino and getdents' d_ino: the first cluster, which no two files or
      * directories share. Empty files have none, so they share one that's never a cluster, since a
@@ -290,6 +298,11 @@ public final class Fat {
         if (disk.readOnly()) {
             throw new IllegalStateException("the disk is read-only");
         }
+        freeClusters();
+    }
+
+    /** Returns the cached free cluster count, scanning the FAT once if not yet known. */
+    private long freeClusters() {
         if (free < 0) {
             long n = 0;
             for (long c = 2; c < clusters + 2; c++) {
@@ -297,6 +310,7 @@ public final class Fat {
             }
             free = n;
         }
+        return free;
     }
 
     /** Deletes the file, or with {@code directory} the empty directory, at {@code path}. */
